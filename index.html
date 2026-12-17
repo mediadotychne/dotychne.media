@@ -424,7 +424,7 @@
     border-bottom: 1px solid rgba(255,255,255,0.1);
     padding: 0 48px;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
   }
 
   .social-item {
@@ -489,7 +489,9 @@
     .topic-tag { font-size: 8px; letter-spacing: 0.08em; }
     .topic-meta { gap: 12px; }
     .newsletter-section { padding: 80px 24px; grid-template-columns: 1fr; gap: 48px; }
-    .social-strip { padding: 0; }
+    .social-strip { padding: 0; grid-template-columns: repeat(2, 1fr); }
+    .social-item:nth-child(2) { border-right: none; }
+    .social-item:nth-child(-n+2) { border-bottom: 1px solid rgba(255,255,255,0.1); }
     .social-item { padding: 18px 6px; flex-direction: column; gap: 8px; }
     .social-handle { display: none; }
     footer { padding: 40px 24px; flex-direction: column; gap: 24px; align-items: flex-start; }
@@ -662,34 +664,31 @@
 
 <div class="social-strip">
   <a href="https://www.instagram.com/media.dotychne/" target="_blank" rel="noopener" class="social-item" data-cursor>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <rect x="2" y="2" width="20" height="20" rx="5" ry="5"/>
-      <circle cx="12" cy="12" r="4"/>
-      <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/>
-    </svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a4 4 0 0 1 4 -4h10a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-10a4 4 0 0 1 -4 -4l0 -10"/><path d="M8.5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 0 0 -7 0"/><path d="M17 7v.01"/></svg>
     <div>
       <div class="social-name">Instagram</div>
       <div class="social-handle">@media.dotychne</div>
     </div>
   </a>
   <a href="https://www.threads.net/@media.dotychne" target="_blank" rel="noopener" class="social-item" data-cursor>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/>
-      <path d="M8 12c0-2.21 1.79-4 4-4s4 1.79 4 4-1.79 4-4 4"/>
-      <path d="M12 8v1M12 15v1"/>
-    </svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7.5c-1.333 -3 -3.667 -4.5 -7 -4.5c-5 0 -8 2.5 -8 9s3.5 9 8 9s7 -3 7 -5s-1 -5 -7 -5c-2.5 0 -3 1.25 -3 2.5c0 1.5 1 2.5 2.5 2.5c2.5 0 3.5 -1.5 3.5 -5s-2 -4 -3 -4s-1.833 .333 -2.5 1"/></svg>
     <div>
       <div class="social-name">Threads</div>
       <div class="social-handle">@media.dotychne</div>
     </div>
   </a>
   <a href="https://www.tiktok.com/@media.dotychne" target="_blank" rel="noopener" class="social-item" data-cursor>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/>
-    </svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.917v4.034a9.948 9.948 0 0 1 -5 -1.951v4.5a6.5 6.5 0 1 1 -8 -6.326v4.326a2.5 2.5 0 1 0 4 2v-11.5h4.083a6.005 6.005 0 0 0 4.917 4.917"/></svg>
     <div>
       <div class="social-name">TikTok</div>
       <div class="social-handle">@media.dotychne</div>
+    </div>
+  </a>
+  <a href="mailto:media.dotychne@gmail.com" class="social-item" data-cursor>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"/><path d="M3 7l9 6l9 -6"/></svg>
+    <div>
+      <div class="social-name">Пошта</div>
+      <div class="social-handle">media.dotychne@gmail.com</div>
     </div>
   </a>
 </div>
