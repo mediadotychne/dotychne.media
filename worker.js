@@ -118,7 +118,7 @@ async function api(request, env, path, ctx) {
 // ── Розсилка через Brevo ──
 // NEWSLETTER_MODE (змінна воркера):
 //   off  (або не задано) — нічого не надсилаємо, лише запам'ятовуємо вже опубліковані статті;
-//   test — прев'ю найновішої статті і лист-привітання йдуть лише на NEWSLETTER_TEST_EMAIL;
+//   test — прев'ю найновішої статті йде лише на NEWSLETTER_TEST_EMAIL, привітання — новим підписникам;
 //   live — кожна нова опублікована стаття розсилається списку NEWSLETTER_LIST_ID (типово 2),
 //          нові підписники отримують лист-привітання.
 // Уже опубліковані статті не розсилаються ніколи: перший запуск лише запам'ятовує їх у KV.
@@ -189,7 +189,8 @@ function welcomeEmail() {
 async function sendWelcome(env, email) {
   const m = mode(env);
   if (m === 'off' || !env.BREVO_API_KEY) return;
-  const to = m === 'test' ? env.NEWSLETTER_TEST_EMAIL : email;
+  // Привітання завжди йде самому підписнику (у режимах test і live)
+  const to = email;
   if (!to) return;
   await brevo(env, 'smtp/email', {
     sender: SENDER,
