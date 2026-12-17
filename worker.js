@@ -46,7 +46,10 @@ export default {
 
   // Cron: перевіряє нові статті й розсилає прев'ю підписникам (див. newsletter нижче)
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(newsletter(env).catch((err) => console.error('Newsletter error:', err && err.message)));
+    ctx.waitUntil(newsletter(env).catch(async (err) => {
+      console.error('Newsletter error:', err && err.message);
+      if (env.TEAM_KV) await env.TEAM_KV.put('newsletter:last-error', `${new Date().toISOString()} ${String(err && err.message).slice(0, 500)}`);
+    }));
   },
 };
 

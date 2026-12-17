@@ -17,7 +17,7 @@
     { "binding": "TEAM_KV", "id": "4269c28b007b4427857f27fa7c1ff87b" }
   ],
   "triggers": {
-    "crons": ["*/15 * * * *"]
+    "crons": ["* * * * *"]
   },
   "compatibility_flags": [
     "nodejs_compat"
