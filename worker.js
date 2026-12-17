@@ -177,9 +177,9 @@ function welcomeEmail() {
 <p style="margin:0 0 22px">Пишемо про права людини, гранти й можливості, освіту, медіапростір і громадські ініціативи. Про те, що стосується тебе.</p>
 <a href="${SITE}/articles" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Почитати статті</a>
 <p style="margin:24px 0 14px">Знаєш про можливість, порушення прав чи ініціативу, про яку варто написати? Відповідай на цей лист, ми читаємо все.</p>
-<p style="margin:0">Команда Дотичного</p>
+<p style="margin:0">Команда Медіа Дотичне</p>
 </td></tr>`;
-  return emailShell(inner, 'Нові матеріали Дотичного тепер приходитимуть тобі на пошту',
+  return emailShell(inner, 'Нові матеріали Медіа Дотичне тепер приходитимуть тобі на пошту',
     'Відписатися можна внизу будь-якого листа зі статтею.');
 }
 
@@ -192,7 +192,7 @@ async function sendWelcome(env, email) {
     sender: SENDER,
     to: [{ email: to }],
     replyTo: SENDER,
-    subject: 'Тепер ти в розсилці Дотичного',
+    subject: 'Тепер ти в розсилці Медіа Дотичне',
     htmlContent: welcomeEmail(),
     tags: ['welcome'],
   });
