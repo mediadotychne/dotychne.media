@@ -123,6 +123,11 @@ async function api(request, env, path, ctx) {
 //          нові підписники отримують лист-привітання.
 // Уже опубліковані статті не розсилаються ніколи: перший запуск лише запам'ятовує їх у KV.
 const SENDER = { name: 'Медіа Дотичне', email: 'office@dotychne.online' };
+const SOCIALS = [
+  ['Instagram', 'https://www.instagram.com/media.dotychne/'],
+  ['Threads', 'https://www.threads.net/@media.dotychne'],
+  ['TikTok', 'https://www.tiktok.com/@media.dotychne'],
+];
 const SENT_KEY = 'newsletter:sent';
 const TEST_KEY = 'newsletter:last-test';
 const MAX_PER_RUN = 3;
@@ -150,7 +155,11 @@ function emailShell(inner, preheader, footer) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff">
 <tr><td style="background:#000;padding:18px 28px"><a href="${SITE}" style="color:#fff;text-decoration:none;font-size:16px;letter-spacing:3px;font-weight:bold">МЕДІА ДОТИЧНЕ</a></td></tr>
 ${inner}
-<tr><td style="padding:20px 28px;border-top:1px solid #e5e5e5;font-size:12px;line-height:18px;color:#777">
+<tr><td align="center" style="padding:22px 28px 6px;border-top:1px solid #e5e5e5">
+<table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr>
+${SOCIALS.map(([name, url]) => `<td style="padding:0 5px"><a href="${url}" style="display:inline-block;width:92px;padding:9px 0;border:1px solid #111;color:#111;text-decoration:none;font-size:13px;text-align:center">${name}</a></td>`).join('')}
+</tr></table></td></tr>
+<tr><td style="padding:14px 28px 20px;font-size:12px;line-height:18px;color:#777;text-align:center">
 Цей лист прийшов, бо ти підписаний(а) на розсилку <a href="${SITE}" style="color:#777">dotychne.online</a>.<br>
 ${footer || '<a href="{{ unsubscribe }}" style="color:#777">Відписатися</a>'}</td></tr>
 </table></td></tr></table></body></html>`;
