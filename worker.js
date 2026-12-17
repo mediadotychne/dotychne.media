@@ -541,6 +541,11 @@ async function team(request, env, url, path) {
     if (path === '/team/api/storage') return noStore(new Response('потрібен вхід', { status: 401 }));
     return new Response(null, { status: 302, headers: { Location: '/team/login', 'Cache-Control': 'no-store' } });
   }
+  if (path === '/team/newsletter-run') {
+    // Запустити перевірку розсилки негайно (для команди, після входу)
+    await newsletter(env);
+    return noStore(new Response(`Готово. Режим розсилки: ${mode(env)}`, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  }
   const res = path === '/team/api/storage' ? await teamStorage(request, env, url, who) : await env.ASSETS.fetch(request);
   return noStore(new Response(res.body, res));
 }
