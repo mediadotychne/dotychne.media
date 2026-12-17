@@ -192,7 +192,7 @@ async function sendWelcome(env, email) {
     sender: SENDER,
     to: [{ email: to }],
     replyTo: SENDER,
-    subject: 'Тепер ти в розсилці Медіа Дотичне',
+    subject: 'Тепер ти в спільноті Медіа Дотичне',
     htmlContent: welcomeEmail(),
     tags: ['welcome'],
   });
