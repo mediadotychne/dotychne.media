@@ -846,7 +846,7 @@
     document.getElementById('errorState').style.display = 'none';
 
     try {
-      const res = await fetch('https://dotychne-notion.kateryna-havrysh.workers.dev', {
+      const res = await fetch('/api/articles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),

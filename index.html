@@ -771,7 +771,7 @@
     btn.disabled = true;
 
     try {
-      const res = await fetch('https://dotychne-subscribe.kateryna-havrysh.workers.dev', {
+      const res = await fetch('/api/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),

@@ -25,6 +25,11 @@ export default {
       return team(request, env, url, path);
     }
 
+    // API для сторінок сайту: статті з Notion і підписка на розсилку
+    if (path.startsWith('/api/')) {
+      return api(request, env, path);
+    }
+
     try {
       if (path === '/sitemap.xml') {
         return await cached(request, ctx, () => sitemap(env));
@@ -39,6 +44,63 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
+
+// ── API: /api/articles, /api/article-page, /api/article-blocks, /api/subscribe ──
+// Замінює старі окремі воркери dotychne-notion*, dotychne-subscribe.
+// Віддає лише опубліковані статті з бази NOTION_DB_ID.
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
+
+async function publishedPage(env, pageId) {
+  if (!/^[0-9a-f-]{32,36}$/i.test(String(pageId || ''))) return null;
+  const page = await notion(env, `pages/${pageId}`);
+  const db = (page.parent && page.parent.database_id || '').replace(/-/g, '');
+  if (db !== String(env.NOTION_DB_ID || '').replace(/-/g, '')) return null;
+  if (!(page.properties && page.properties.Published && page.properties.Published.checkbox)) return null;
+  return page;
+}
+
+async function api(request, env, path) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+  let body = {};
+  try { body = await request.json(); } catch (e) {}
+  try {
+    if (path === '/api/articles') {
+      return json({ results: await publishedPages(env) });
+    }
+    if (path === '/api/article-page') {
+      const page = await publishedPage(env, body.pageId);
+      return page ? json(page) : json({ error: 'Not found' }, 404);
+    }
+    if (path === '/api/article-blocks') {
+      const page = await publishedPage(env, body.pageId);
+      if (!page) return json({ error: 'Not found' }, 404);
+      return json({ results: await allBlocks(env, page.id) });
+    }
+    if (path === '/api/subscribe') {
+      const email = String(body.email || '').trim();
+      if (!email.includes('@') || email.length > 254) return json({ error: 'Invalid email' }, 400);
+      if (!env.BREVO_API_KEY) return json({ error: 'Subscribe is not configured' }, 500);
+      const res = await fetch('https://api.brevo.com/v3/contacts', {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json', 'api-key': env.BREVO_API_KEY },
+        body: JSON.stringify({ email, listIds: [2], updateEnabled: true }),
+      });
+      if (res.status === 201 || res.status === 204) return json({ success: true });
+      const data = await res.json().catch(() => ({}));
+      if (data.code === 'duplicate_parameter') return json({ success: true, already: true });
+      return json({ error: data.message || 'Subscribe failed' }, 400);
+    }
+  } catch (err) {
+    console.error('API error:', path, err && err.message);
+    return json({ error: 'Server error' }, 500);
+  }
+  return json({ error: 'Not found' }, 404);
+}
 
 // ── Кеш, щоб не звертатися до Notion на кожен перегляд ──
 async function cached(request, ctx, make) {

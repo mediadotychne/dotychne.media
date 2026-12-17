@@ -732,12 +732,12 @@
     try {
       // Load page properties (token from server env vars)
       const [pageRes, blocksRes] = await Promise.all([
-        fetch('https://dotychne-notion-page.kateryna-havrysh.workers.dev', {
+        fetch('/api/article-page', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pageId }),
         }),
-        fetch('https://dotychne-notion-blocks.kateryna-havrysh.workers.dev', {
+        fetch('/api/article-blocks', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pageId }),
@@ -813,7 +813,7 @@
 
   async function loadRelated(currentId, category) {
     try {
-      const res = await fetch('https://dotychne-notion.kateryna-havrysh.workers.dev', {
+      const res = await fetch('/api/articles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
