@@ -148,7 +148,7 @@ function emailShell(inner, preheader, footer) {
 <tr><td style="background:#000;padding:18px 28px"><a href="${SITE}" style="color:#fff;text-decoration:none;font-size:16px;letter-spacing:3px;font-weight:bold">МЕДІА ДОТИЧНЕ</a></td></tr>
 ${inner}
 <tr><td style="padding:20px 28px;border-top:1px solid #e5e5e5;font-size:12px;line-height:18px;color:#777">
-Ви отримали цей лист, бо підписалися на розсилку <a href="${SITE}" style="color:#777">dotychne.online</a>.<br>
+Цей лист прийшов, бо ти підписаний(а) на розсилку <a href="${SITE}" style="color:#777">dotychne.online</a>.<br>
 ${footer || '<a href="{{ unsubscribe }}" style="color:#777">Відписатися</a>'}</td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -164,7 +164,7 @@ ${a.category ? `<div style="font-size:12px;letter-spacing:2px;text-transform:upp
 <h1 style="margin:0 0 14px;font-size:26px;line-height:32px"><a href="${esc(url)}" style="color:#111;text-decoration:none">${esc(a.title)}</a></h1>
 ${a.excerpt ? `<p style="margin:0 0 18px;font-size:16px;line-height:24px;color:#333">${esc(a.excerpt)}</p>` : ''}
 <div style="font-size:13px;color:#777;margin-bottom:22px">${esc(a.author)}${a.date ? ` · ${esc(formatDate(a.date))}` : ''}</div>
-<a href="${esc(url)}" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Читати статтю</a>
+<a href="${esc(url)}" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Читати</a>
 </td></tr><tr><td style="height:24px"></td></tr>`;
   return emailShell(inner, a.excerpt || a.title);
 }
@@ -172,15 +172,15 @@ ${a.excerpt ? `<p style="margin:0 0 18px;font-size:16px;line-height:24px;color:#
 function welcomeEmail() {
   const inner = `
 <tr><td style="padding:32px 28px 28px;font-size:16px;line-height:25px;color:#222">
-<h1 style="margin:0 0 18px;font-size:24px;line-height:30px;color:#111">Вітаємо в Дотичному!</h1>
-<p style="margin:0 0 14px">Дякуємо, що підписалися. Відтепер щойно ми опублікуємо новий матеріал, ви отримаєте його першими, просто тут, у пошті.</p>
-<p style="margin:0 0 14px">Ми — незалежне медіа зі Львова. Пишемо про права людини, освіту, медіапростір, гранти й можливості та про громадські ініціативи. Перевіряємо факти щонайменше за трьома джерелами й відділяємо новини від думок.</p>
-<p style="margin:0 0 22px">Поки чекаєте на наступну статтю, загляньте в те, що вже вийшло:</p>
-<a href="${SITE}/articles" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Усі статті</a>
-<p style="margin:24px 0 0;font-size:14px;color:#555">Маєте тему, історію чи запитання? Просто відповідайте на цей лист, ми читаємо все.</p>
+<p style="margin:0 0 14px">Привіт!</p>
+<p style="margin:0 0 14px">Дякуємо за підписку. Щойно на сайті виходитиме новий матеріал, він одразу прийде тобі на пошту. Без спаму, тільки наші статті.</p>
+<p style="margin:0 0 22px">Пишемо про права людини, гранти й можливості, освіту, медіапростір і громадські ініціативи. Про те, що стосується тебе.</p>
+<a href="${SITE}/articles" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Почитати статті</a>
+<p style="margin:24px 0 14px">Знаєш про можливість, порушення прав чи ініціативу, про яку варто написати? Відповідай на цей лист, ми читаємо все.</p>
+<p style="margin:0">Команда Дотичного</p>
 </td></tr>`;
-  return emailShell(inner, 'Дякуємо, що підписалися на Медіа Дотичне',
-    'Відписатися можна за посиланням унизу будь-якого листа зі статтею або просто відповівши на цей лист.');
+  return emailShell(inner, 'Нові матеріали Дотичного тепер приходитимуть тобі на пошту',
+    'Відписатися можна внизу будь-якого листа зі статтею.');
 }
 
 async function sendWelcome(env, email) {
@@ -192,7 +192,7 @@ async function sendWelcome(env, email) {
     sender: SENDER,
     to: [{ email: to }],
     replyTo: SENDER,
-    subject: 'Вітаємо в Дотичному!',
+    subject: 'Тепер ти в розсилці Дотичного',
     htmlContent: welcomeEmail(),
     tags: ['welcome'],
   });
