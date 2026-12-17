@@ -226,6 +226,12 @@ async function newsletter(env) {
   const m = mode(env);
 
   if (m === 'test') {
+    // Привітання для перевірки: один раз на NEWSLETTER_TEST_EMAIL
+    if (env.NEWSLETTER_TEST_EMAIL && !(await env.TEAM_KV.get('newsletter:welcome-test'))) {
+      await sendWelcome(env, env.NEWSLETTER_TEST_EMAIL);
+      await env.TEAM_KV.put('newsletter:welcome-test', new Date().toISOString());
+      console.log('Newsletter: welcome test sent');
+    }
     const latest = pages[0];
     if (!latest || !env.NEWSLETTER_TEST_EMAIL || (await env.TEAM_KV.get(TEST_KEY)) === latest.id) return;
     const c = await createCampaign(env, latest);
