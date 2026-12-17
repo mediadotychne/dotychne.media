@@ -27,7 +27,7 @@ export default {
 
     // API для сторінок сайту: статті з Notion і підписка на розсилку
     if (path.startsWith('/api/')) {
-      return api(request, env, path);
+      return api(request, env, path, ctx);
     }
 
     try {
@@ -42,6 +42,11 @@ export default {
       // Якщо щось пішло не так — віддаємо звичайну сторінку, сайт не ламається
     }
     return env.ASSETS.fetch(request);
+  },
+
+  // Cron: перевіряє нові статті й розсилає прев'ю підписникам (див. newsletter нижче)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(newsletter(env).catch((err) => console.error('Newsletter error:', err && err.message)));
   },
 };
 
@@ -64,7 +69,7 @@ async function publishedPage(env, pageId) {
   return page;
 }
 
-async function api(request, env, path) {
+async function api(request, env, path, ctx) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   let body = {};
   try { body = await request.json(); } catch (e) {}
@@ -90,7 +95,12 @@ async function api(request, env, path) {
         headers: { accept: 'application/json', 'content-type': 'application/json', 'api-key': env.BREVO_API_KEY },
         body: JSON.stringify({ email, listIds: [2], updateEnabled: true }),
       });
-      if (res.status === 201 || res.status === 204) return json({ success: true });
+      if (res.status === 201) {
+        // Новий контакт: лист-привітання (лише коли розсилки ввімкнено)
+        ctx.waitUntil(sendWelcome(env, email).catch((err) => console.error('Welcome error:', err && err.message)));
+        return json({ success: true });
+      }
+      if (res.status === 204) return json({ success: true, already: true });
       const data = await res.json().catch(() => ({}));
       if (data.code === 'duplicate_parameter') return json({ success: true, already: true });
       return json({ error: data.message || 'Subscribe failed' }, 400);
@@ -100,6 +110,147 @@ async function api(request, env, path) {
     return json({ error: 'Server error' }, 500);
   }
   return json({ error: 'Not found' }, 404);
+}
+
+// ── Розсилка через Brevo ──
+// NEWSLETTER_MODE (змінна воркера):
+//   off  (або не задано) — нічого не надсилаємо, лише запам'ятовуємо вже опубліковані статті;
+//   test — прев'ю найновішої статті і лист-привітання йдуть лише на NEWSLETTER_TEST_EMAIL;
+//   live — кожна нова опублікована стаття розсилається списку NEWSLETTER_LIST_ID (типово 2),
+//          нові підписники отримують лист-привітання.
+// Уже опубліковані статті не розсилаються ніколи: перший запуск лише запам'ятовує їх у KV.
+const SENDER = { name: 'Медіа Дотичне', email: 'office@dotychne.online' };
+const SENT_KEY = 'newsletter:sent';
+const TEST_KEY = 'newsletter:last-test';
+const MAX_PER_RUN = 3;
+
+function mode(env) {
+  return ['test', 'live'].includes(env.NEWSLETTER_MODE) ? env.NEWSLETTER_MODE : 'off';
+}
+
+async function brevo(env, path, body) {
+  const res = await fetch(`https://api.brevo.com/v3/${path}`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json', 'api-key': env.BREVO_API_KEY },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Brevo ${path}: HTTP ${res.status} ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+function emailShell(inner, preheader, footer) {
+  return `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(SITE_NAME)}</title></head>
+<body style="margin:0;padding:0;background:#f2f2f2;font-family:Arial,Helvetica,sans-serif;color:#111">
+<div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f2f2"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff">
+<tr><td style="background:#000;padding:18px 28px"><a href="${SITE}" style="color:#fff;text-decoration:none;font-size:16px;letter-spacing:3px;font-weight:bold">МЕДІА ДОТИЧНЕ</a></td></tr>
+${inner}
+<tr><td style="padding:20px 28px;border-top:1px solid #e5e5e5;font-size:12px;line-height:18px;color:#777">
+Ви отримали цей лист, бо підписалися на розсилку <a href="${SITE}" style="color:#777">dotychne.online</a>.<br>
+${footer || '<a href="{{ unsubscribe }}" style="color:#777">Відписатися</a>'}</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+function articleEmail(a) {
+  const url = `${SITE}/article.html?id=${a.id}`;
+  // Обкладинки-файли з Notion мають посилання, що швидко протухають, тож для них беремо логотип
+  const image = /^https:\/\/(prod-files-secure|s3\.)/.test(a.cover) || !a.cover ? DEFAULT_IMAGE : a.cover;
+  const inner = `
+<tr><td><a href="${esc(url)}"><img src="${esc(image)}" width="600" alt="" style="display:block;width:100%;height:auto;border:0"></a></td></tr>
+<tr><td style="padding:28px 28px 8px">
+${a.category ? `<div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#777;margin-bottom:10px">${esc(a.category)}</div>` : ''}
+<h1 style="margin:0 0 14px;font-size:26px;line-height:32px"><a href="${esc(url)}" style="color:#111;text-decoration:none">${esc(a.title)}</a></h1>
+${a.excerpt ? `<p style="margin:0 0 18px;font-size:16px;line-height:24px;color:#333">${esc(a.excerpt)}</p>` : ''}
+<div style="font-size:13px;color:#777;margin-bottom:22px">${esc(a.author)}${a.date ? ` · ${esc(formatDate(a.date))}` : ''}</div>
+<a href="${esc(url)}" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Читати статтю</a>
+</td></tr><tr><td style="height:24px"></td></tr>`;
+  return emailShell(inner, a.excerpt || a.title);
+}
+
+function welcomeEmail() {
+  const inner = `
+<tr><td style="padding:32px 28px 28px;font-size:16px;line-height:25px;color:#222">
+<h1 style="margin:0 0 18px;font-size:24px;line-height:30px;color:#111">Вітаємо в Дотичному!</h1>
+<p style="margin:0 0 14px">Дякуємо, що підписалися. Відтепер щойно ми опублікуємо новий матеріал, ви отримаєте його першими, просто тут, у пошті.</p>
+<p style="margin:0 0 14px">Ми — незалежне медіа зі Львова. Пишемо про права людини, освіту, медіапростір, гранти й можливості та про громадські ініціативи. Перевіряємо факти щонайменше за трьома джерелами й відділяємо новини від думок.</p>
+<p style="margin:0 0 22px">Поки чекаєте на наступну статтю, загляньте в те, що вже вийшло:</p>
+<a href="${SITE}/articles" style="display:inline-block;background:#000;color:#fff;text-decoration:none;font-size:15px;padding:13px 26px">Усі статті</a>
+<p style="margin:24px 0 0;font-size:14px;color:#555">Маєте тему, історію чи запитання? Просто відповідайте на цей лист, ми читаємо все.</p>
+</td></tr>`;
+  return emailShell(inner, 'Дякуємо, що підписалися на Медіа Дотичне',
+    'Відписатися можна за посиланням унизу будь-якого листа зі статтею або просто відповівши на цей лист.');
+}
+
+async function sendWelcome(env, email) {
+  const m = mode(env);
+  if (m === 'off' || !env.BREVO_API_KEY) return;
+  const to = m === 'test' ? env.NEWSLETTER_TEST_EMAIL : email;
+  if (!to) return;
+  await brevo(env, 'smtp/email', {
+    sender: SENDER,
+    to: [{ email: to }],
+    replyTo: SENDER,
+    subject: 'Вітаємо в Дотичному!',
+    htmlContent: welcomeEmail(),
+    tags: ['welcome'],
+  });
+}
+
+async function createCampaign(env, a) {
+  const listId = Number(env.NEWSLETTER_LIST_ID || 2);
+  return brevo(env, 'emailCampaigns', {
+    name: `Стаття: ${a.title}`.slice(0, 250),
+    subject: a.title,
+    previewText: (a.excerpt || '').slice(0, 150),
+    sender: SENDER,
+    replyTo: SENDER.email,
+    htmlContent: articleEmail(a),
+    recipients: { listIds: [listId] },
+    tag: 'article',
+  });
+}
+
+async function newsletter(env) {
+  if (!env.TEAM_KV || !env.BREVO_API_KEY || !env.NOTION_TOKEN) return;
+  const pages = (await publishedPages(env)).map(fields).filter((a) => a.published);
+  const raw = await env.TEAM_KV.get(SENT_KEY);
+  if (raw === null) {
+    // Перший запуск: усе вже опубліковане вважаємо розісланим
+    await env.TEAM_KV.put(SENT_KEY, JSON.stringify(pages.map((a) => a.id)));
+    console.log('Newsletter: baseline saved,', pages.length, 'articles');
+    return;
+  }
+  const sent = new Set(JSON.parse(raw));
+  const m = mode(env);
+
+  if (m === 'test') {
+    const latest = pages[0];
+    if (!latest || !env.NEWSLETTER_TEST_EMAIL || (await env.TEAM_KV.get(TEST_KEY)) === latest.id) return;
+    const c = await createCampaign(env, latest);
+    await brevo(env, `emailCampaigns/${c.id}/sendTest`, { emailTo: [env.NEWSLETTER_TEST_EMAIL] });
+    await env.TEAM_KV.put(TEST_KEY, latest.id);
+    console.log('Newsletter: test sent for', latest.id);
+    return;
+  }
+
+  const fresh = pages.filter((a) => !sent.has(a.id)).reverse(); // від старішої до новішої
+  if (!fresh.length) return;
+  if (m === 'off') {
+    // Розсилку вимкнено: просто відмічаємо, щоб після ввімкнення не розіслати старе
+    fresh.forEach((a) => sent.add(a.id));
+    await env.TEAM_KV.put(SENT_KEY, JSON.stringify([...sent]));
+    return;
+  }
+  for (const a of fresh.slice(0, MAX_PER_RUN)) {
+    // Спершу відмічаємо, щоб збій не спричинив подвійної розсилки
+    sent.add(a.id);
+    await env.TEAM_KV.put(SENT_KEY, JSON.stringify([...sent]));
+    const c = await createCampaign(env, a);
+    await brevo(env, `emailCampaigns/${c.id}/sendNow`, {});
+    console.log('Newsletter: sent campaign', c.id, 'for', a.id);
+  }
 }
 
 // ── Кеш, щоб не звертатися до Notion на кожен перегляд ──
