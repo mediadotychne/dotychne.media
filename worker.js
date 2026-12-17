@@ -211,7 +211,6 @@ async function createCampaign(env, a) {
     replyTo: SENDER.email,
     htmlContent: articleEmail(a),
     recipients: { listIds: [listId] },
-    tag: 'article',
   });
 }
 
