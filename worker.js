@@ -83,7 +83,7 @@ async function api(request, env, path) {
     }
     if (path === '/api/subscribe') {
       const email = String(body.email || '').trim();
-      if (!email.includes('@') || email.length > 254) return json({ error: 'Invalid email' }, 400);
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) return json({ error: 'Invalid email' }, 400);
       if (!env.BREVO_API_KEY) return json({ error: 'Subscribe is not configured' }, 500);
       const res = await fetch('https://api.brevo.com/v3/contacts', {
         method: 'POST',
