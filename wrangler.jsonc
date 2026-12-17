@@ -13,7 +13,7 @@
     "run_worker_first": true
   },
   "kv_namespaces": [
-    { "binding": "TEAM_KV", "id": "c54a04b673ff498c9de62e957714a2fe" }
+    { "binding": "TEAM_KV", "id": "4269c28b007b4427857f27fa7c1ff87b" }
   ],
   "compatibility_flags": [
     "nodejs_compat"
