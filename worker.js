@@ -2,10 +2,14 @@
 // 1) /article.html?id=…  → вставляє статтю з Notion прямо в HTML (для Google і прев'ю в соцмережах)
 // 2) /sitemap.xml        → генерує карту сайту з усіма опублікованими статтями
 // 3) /team, /team/*      → закритий розділ для співробітників (вхід за поштою і паролем)
+// 4) /osvita, /cert/*     → освітня платформа (див. osvita-server.js), її адмінка: /team/osvita
 // Усе інше віддається як звичайні статичні файли.
 //
 // Потрібні змінні середовища воркера: NOTION_TOKEN (Secret), NOTION_DB_ID (Text),
 // TEAM_USERS (Secret, пошти й паролі), SESSION_SECRET (Secret) та KV-сховище TEAM_KV.
+
+import { osvitaRequest, certPage, osvitaReminders } from './osvita-server.js';
+export { Osvita } from './osvita-server.js';
 
 const SITE = 'https://dotychne.online';
 const SITE_NAME = 'Медіа Дотичне';
@@ -24,6 +28,11 @@ export default {
     if (path === '/team' || path.startsWith('/team/')) {
       return team(request, env, url, path);
     }
+
+    // Освітня платформа
+    if (path.startsWith('/osvita/api/')) return osvitaRequest(request, env, path);
+    if (path.startsWith('/cert/')) return certPage(env, path);
+    if (path === '/osvita' || path === '/osvita.html') return osvitaPage(await env.ASSETS.fetch(request));
 
     // API для сторінок сайту: статті з Notion і підписка на розсилку
     if (path.startsWith('/api/')) {
@@ -44,8 +53,9 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  // Cron: перевіряє нові статті й розсилає прев'ю підписникам (див. newsletter нижче)
+  // Cron: нагадує про курс, перевіряє нові статті й розсилає прев'ю підписникам (див. newsletter нижче)
   async scheduled(event, env, ctx) {
+    ctx.waitUntil(osvitaReminders(env).catch((err) => console.error('Osvita reminders:', err && err.message)));
     ctx.waitUntil(newsletter(env).catch(async (err) => {
       console.error('Newsletter error:', err && err.message);
       if (env.TEAM_KV) await env.TEAM_KV.put('newsletter:last-error', `${new Date().toISOString()} ${String(err && err.message).slice(0, 500)}`);
@@ -554,6 +564,8 @@ async function team(request, env, url, path) {
     if (path === '/team/api/storage') return noStore(new Response('потрібен вхід', { status: 401 }));
     return new Response(null, { status: 302, headers: { Location: '/team/login', 'Cache-Control': 'no-store' } });
   }
+  if (path.startsWith('/team/osvita/api/')) return noStore(await osvitaRequest(request, env, path, who));
+  if (path === '/team/osvita' || path === '/team/osvita.html') return osvitaPage(noStore(await copy(env.ASSETS.fetch(request))));
   if (path === '/team/newsletter-run') {
     // Запустити перевірку розсилки негайно (для команди, після входу)
     await newsletter(env);
@@ -561,6 +573,17 @@ async function team(request, env, url, path) {
   }
   const res = path === '/team/api/storage' ? await teamStorage(request, env, url, who) : await env.ASSETS.fetch(request);
   return noStore(new Response(res.body, res));
+}
+
+async function copy(promise) { const res = await promise; return new Response(res.body, res); }
+
+// Сторінки платформи виконують лише власні скрипти сайту
+function osvitaPage(res) {
+  const out = new Response(res.body, res);
+  out.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  out.headers.set('X-Robots-Tag', 'noindex');
+  out.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  return out;
 }
 
 function noStore(res) {

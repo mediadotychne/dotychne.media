@@ -1,4 +1,5 @@
 worker.js
+osvita-server.js
 wrangler.jsonc
 .assetsignore
 netlify
