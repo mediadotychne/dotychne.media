@@ -2,7 +2,7 @@
 // 1) /article.html?id=…  → вставляє статтю з Notion прямо в HTML (для Google і прев'ю в соцмережах)
 // 2) /sitemap.xml        → генерує карту сайту з усіма опублікованими статтями
 // 3) /team, /team/*      → закритий розділ для співробітників (вхід за поштою і паролем)
-// 4) /osvita, /cert/*     → освітня платформа (див. osvita-server.js), її адмінка: /team/osvita
+// 4) /osvita, /cert/*     → освітня платформа (див. osvita-server.js), її адмінка: /osvita/admin
 // Усе інше віддається як звичайні статичні файли.
 //
 // Потрібні змінні середовища воркера: NOTION_TOKEN (Secret), NOTION_DB_ID (Text),
@@ -30,8 +30,10 @@ export default {
     }
 
     // Освітня платформа
-    if (path.startsWith('/osvita/api/')) return osvitaRequest(request, env, path);
+    if (path.startsWith('/osvita/api/') || path.startsWith('/osvita/admin/api/')) return osvitaRequest(request, env, path);
     if (path.startsWith('/cert/')) return certPage(env, path);
+    if (path === '/osvita/admin') return osvitaPage(noStore(await copy(env.ASSETS.fetch(new Request(`${url.origin}/osvita-admin`, request)))));
+    if (path === '/osvita-admin' || path === '/osvita-admin.html') return Response.redirect(`${url.origin}/osvita/admin`, 302);
     if (path === '/osvita' || path === '/osvita.html') return osvitaPage(await env.ASSETS.fetch(request));
 
     // API для сторінок сайту: статті з Notion і підписка на розсилку
@@ -564,8 +566,6 @@ async function team(request, env, url, path) {
     if (path === '/team/api/storage') return noStore(new Response('потрібен вхід', { status: 401 }));
     return new Response(null, { status: 302, headers: { Location: '/team/login', 'Cache-Control': 'no-store' } });
   }
-  if (path.startsWith('/team/osvita/api/')) return noStore(await osvitaRequest(request, env, path, who));
-  if (path === '/team/osvita' || path === '/team/osvita.html') return osvitaPage(noStore(await copy(env.ASSETS.fetch(request))));
   if (path === '/team/newsletter-run') {
     // Запустити перевірку розсилки негайно (для команди, після входу)
     await newsletter(env);

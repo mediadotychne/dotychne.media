@@ -1,4 +1,4 @@
-// Адмінка навчання. Відкривається лише після входу в /team і коду з листа.
+// Адмінка навчання. Вхід окремий від /team: пошта, пароль і код із листа.
 (() => {
   const $ = (id) => document.getElementById(id);
   const E = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -7,7 +7,8 @@
   const LIMIT_DAYS = 7;
 
   let D = { ok: false };
-  let sent = false;
+  let step = 'login'; // login, reset або code
+  let creds = null;   // пошта й пароль живуть лише в пам'яті сторінки, до підтвердження коду
   let C = null;       // чернетка курсу в редакторі
   let dirty = false;
   let query = '';
@@ -19,11 +20,9 @@
 
   async function api(action, body = {}) {
     let res;
-    try { res = await fetch(`/team/osvita/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error("Немає зв'язку. Перевір інтернет і спробуй ще раз."); }
-    // Сесія команди закінчилася: сервер перенаправляє на сторінку входу
-    if (res.redirected) { if (!dirty) location.href = '/team/login'; throw new Error('Вхід застарів. Відкрий /team у новій вкладці, увійди й натисни кнопку ще раз.'); }
+    try { res = await fetch(`/osvita/admin/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error("Немає зв'язку. Перевір інтернет і спробуй ще раз."); }
     const data = await res.json().catch(() => ({ error: 'Щось пішло не так. Спробуй ще раз за хвилину.' }));
-    if (!res.ok) { if (res.status === 401 && !dirty) { D = { ok: false }; draw(); } throw new Error(data.error); }
+    if (!res.ok) { if (res.status === 401) { if (dirty) throw new Error('Вхід застарів. Завантаж курс файлом, щоб не втратити зміни, і онови сторінку.'); D = { ok: false }; step = 'login'; draw(); } throw new Error(data.error); }
     return data;
   }
   function take(d) {
@@ -49,7 +48,8 @@
   const tasks = () => D.people.filter((p) => p.state === 'review').length + D.people.reduce((n, p) => n + p.asks.length, 0);
 
   const V = {
-    gate: () => `<div class="gate gap"><h1>Адмінка навчання</h1>${sent ? `<p>Ми надіслали код на ${E(D.who)}, він діє 10 хвилин.</p><form data-form="verify" class="gap"><label class="f">Код із листа<input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="10"></label><button class="btn">Увійти</button></form><button class="link" data-act="code">Надіслати новий код</button>` : `<p>Тут зберігаються дані людей, тому, крім пароля, потрібен ще й код. Ми надішлемо його на ${E(D.who || 'твою пошту')}.</p><div><button class="btn" data-act="code">Надіслати код</button></div>`}</div>`,
+    gate: () => (step === 'code' ? `<div class="gate gap"><h1>Перевір пошту</h1><p>Ми надіслали код на ${E(creds.email)}, він діє 10 хвилин. Якщо листа немає, зазирни у спам.</p><form data-form="verify" class="gap"><label class="f">Код із листа<input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="10"></label><button class="btn">Увійти</button></form><button class="link" data-act="relogin">Почати спочатку</button></div>`
+      : `<div class="gate gap"><h1>${step === 'reset' ? 'Новий пароль' : 'Адмінка навчання'}</h1><p>${step === 'reset' ? 'Впиши пошту й пароль, який хочеш мати. Він запрацює, щойно ти введеш код із листа.' : 'Якщо заходиш уперше, впиши пароль, який хочеш мати, і він збережеться. Щоразу після пароля ми надсилаємо на пошту ще й код.'}</p><form data-form="login" class="gap"><label class="f">Пошта<input name="email" type="email" required autocomplete="username" value="${E(creds?.email)}"></label><label class="f">Пароль<input name="password" type="password" required minlength="5" maxlength="200" autocomplete="${step === 'reset' ? 'new-password' : 'current-password'}"></label><button class="btn">Продовжити</button></form><button class="link" data-act="${step === 'reset' ? 'relogin' : 'reset'}">${step === 'reset' ? 'Повернутися до входу' : 'Не пам\'ятаю пароль'}</button></div>`),
 
     spravy() {
       const works = D.people.filter((p) => p.state === 'review').map((p) => `<div class="task"><div><h3>${E(p.name)} чекає, щоб роботу прочитала людина</h3><span class="mute">${E(p.role)}, ${E(p.group)}</span></div><a class="btn" href="#robota-${p.id}">Відкрити</a></div>`);
@@ -139,7 +139,8 @@
   }
 
   const forms = {
-    async verify(f) { take(await api('verify', { code: f.get('code') })); sent = false; draw(); },
+    async login(f) { creds = { email: f.get('email').trim(), password: f.get('password'), reset: step === 'reset' }; await api('login', creds); step = 'code'; draw(); },
+    async verify(f) { const d = await api('verify', { ...creds, code: f.get('code') }); creds = null; step = 'login'; take(d); draw(); },
     async add(f) { take(await api('add', { emails: f.get('emails') })); draw(false); },
     async settings(f) { if (dirty) collect(); take(await api('settings', { code: f.get('code'), limit: Number(f.get('limit')), codeOn: f.has('codeOn') })); toast('Збережено'); draw(false); },
     async back(f, id) { const note = f.get('note').trim(); if (!note) { $('note').focus(); throw new Error('Напиши, що доопрацювати'); } take(await api('back', { id, note })); location.hash = '#spravy'; },
@@ -154,8 +155,9 @@
     },
   };
   const acts = {
-    async code() { await api('code'); sent = true; draw(); },
-    async logout() { if (dirty && !leave()) return; dirty = false; D = await api('logout'); D = await api('me'); draw(); },
+    reset() { step = 'reset'; draw(); },
+    relogin() { step = 'login'; creds = creds && { email: creds.email }; draw(); },
+    async logout() { if (dirty && !leave()) return; dirty = false; D = await api('logout'); step = 'login'; draw(); },
     async give(b) { take(await api('give', { id: b.dataset.id, module: b.dataset.v })); draw(false); },
     async pass(b) { take(await api('pass', { id: b.dataset.id })); location.hash = '#spravy'; },
     async cert(b) { take(await api('cert', { no: b.dataset.v })); draw(false); },

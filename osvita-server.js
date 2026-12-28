@@ -1,6 +1,6 @@
 // Освітня платформа Медіа Дотичне — серверна частина.
 //   /osvita              сторінка для учасників (osvita.html), її API: /osvita/api/*
-//   /team/osvita         адмінка (team/osvita.html), її API: /team/osvita/api/*
+//   /osvita/admin        адмінка (osvita-admin.html), її API: /osvita/admin/api/*
 //   /cert/РРРР-NNNNN-код перевірка сертифіката
 //
 // Усі дані (учасники, результати, сертифікати, тексти курсу) лежать у Durable Object з SQLite.
@@ -21,6 +21,12 @@ const EMAILS_PER_DAY = 280; // безплатний тариф Brevo дає 300 
 const AI_MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
 const ROLES = ['Учитель або вчителька', 'Викладач або викладачка', 'Бібліотекар або бібліотекарка', 'Молодіжний працівник або працівниця', 'Підліток', 'Інше'];
 const TEEN = 4;
+// Хто може зайти в адмінку: SHA-256 від пошти малими літерами, бо репозиторій публічний.
+// Нова людина: printf %s 'пошта' | sha256sum. Пароль вона вигадує сама під час першого входу.
+const ADMINS = [
+  'c8a553cf4cd1b7edf504e90afa8ee9d4d05a0194ce034aa9446224f199534fc2',
+  'f2f0382c148c7a3767edc99b85f2bedb5a7c95d74e2fb738d93f81f0dfbffe1d',
+];
 
 const EMPTY_COURSE = {
   title: 'Право знати', hours: '', about: '', pass: 60, tries: 2, minAge: 14, signer: '',
@@ -28,7 +34,7 @@ const EMPTY_COURSE = {
 };
 
 // ── Вхід із воркера ──
-export async function osvitaRequest(request, env, path, who) {
+export async function osvitaRequest(request, env, path) {
   if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
   const origin = request.headers.get('Origin');
   if (origin && origin !== new URL(request.url).origin) return reply({ error: 'Forbidden' }, 403);
@@ -38,16 +44,16 @@ export async function osvitaRequest(request, env, path, who) {
   let body;
   try { body = JSON.parse(text || '{}'); } catch (e) { return reply({ error: 'Bad request' }, 400); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return reply({ error: 'Bad request' }, 400);
-  const admin = path.startsWith('/team/');
+  const admin = path.startsWith('/osvita/admin/');
   const action = path.split('/').pop();
   const token = readCookie(request, admin ? 'osv_admin' : 'osv_session');
   const ip = request.headers.get('CF-Connecting-IP') || '';
-  const res = await stub(env).call({ admin, action, body, token, ip, who: who || '' });
+  const res = await stub(env).call({ admin, action, body, token, ip });
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
   if (res.cookie !== undefined) {
     const name = admin ? 'osv_admin' : 'osv_session';
     const age = !res.cookie ? 0 : admin ? ADMIN_HOURS * 3600 : SESSION_DAYS * 86400;
-    headers['Set-Cookie'] = `${name}=${res.cookie}; Path=${admin ? '/team' : '/osvita'}; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+    headers['Set-Cookie'] = `${name}=${res.cookie}; Path=${admin ? '/osvita/admin' : '/osvita'}; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
   }
   return new Response(JSON.stringify(res.data), { status: res.status || 200, headers });
 }
@@ -82,6 +88,10 @@ const str = (v, max) => String(v ?? '').trim().slice(0, max);
 const line = (v, max) => str(v, max * 2).replace(/\s+/g, ' ').slice(0, max);
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const sha = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+const stretch = async (password, salt) => {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 100000 }, key, 256));
+};
 const randomHex = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const randomFrom = (abc, n) => {
   let out = '';
@@ -110,6 +120,7 @@ export class Osvita extends DurableObject {
         passed INTEGER NOT NULL DEFAULT 0, ask INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (person, module));
       CREATE TABLE IF NOT EXISTS certs (no TEXT PRIMARY KEY, secret TEXT NOT NULL, person INTEGER, name TEXT NOT NULL, course TEXT NOT NULL, hours TEXT NOT NULL, text TEXT NOT NULL,
         signer TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'дійсний');
+      CREATE TABLE IF NOT EXISTS admins (email TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS otp (id TEXT PRIMARY KEY, hash TEXT NOT NULL, exp INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, email TEXT NOT NULL, exp INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
@@ -136,15 +147,14 @@ export class Osvita extends DurableObject {
   settings() { return { code: '', codeOn: false, limit: 150, ...this.get('settings', {}) }; }
   course() { return this.get('published', null); }
 
-  async call({ admin, action, body, token, ip, who }) {
+  async call({ admin, action, body, token, ip }) {
     try {
       const table = admin ? this.adminActions : this.learnerActions;
       if (!Object.hasOwn(table, action)) throw new Oops('Not found', 404);
       const session = token ? this.one('SELECT * FROM sessions WHERE hash=? AND kind=? AND exp>?', await sha(token), admin ? 'admin' : 'learner', Date.now()) : null;
       if (admin) {
-        const ok = session && session.email === who;
-        if (!ok && !['me', 'code', 'verify'].includes(action)) throw new Oops('Потрібен код із листа', 401);
-        return await table[action].call(this, body, { who, ok, token });
+        if (!session && !['me', 'login', 'verify'].includes(action)) throw new Oops('Увійди ще раз', 401);
+        return await table[action].call(this, body, { who: session ? session.email : '', ip, token });
       }
       const email = session ? session.email : '';
       if (!email && !['me', 'login', 'verify'].includes(action)) throw new Oops('Увійди ще раз', 401);
@@ -194,6 +204,12 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
     await this.send(email, `${code} — код для входу`, [`Твій код для входу: <b style="font-size:24px;letter-spacing:3px">${code}</b>`, `Він діє ${CODE_MINUTES} хвилин. Якщо ти не намагаєшся увійти на навчання Медіа Дотичне, просто не зважай на цей лист.`], '',
       // Коди учасників не з'їдають увесь денний запас: лишається на запрошення й на вхід в адмінку
       kind === 'admin' ? EMAILS_PER_DAY + 15 : EMAILS_PER_DAY - 60);
+  }
+
+  // Пароль адміністратора: true, якщо підходить, null, якщо його ще не задано
+  async checkPassword(email, password) {
+    const r = this.one('SELECT * FROM admins WHERE email=?', email);
+    return r ? (await stretch(password, r.salt)) === r.hash : null;
   }
 
   async checkCode(kind, email, value) {
@@ -455,10 +471,38 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
   }
 
   adminActions = {
-    me(body, { who, ok }) { return { data: ok ? this.adminState() : { ok: false, who } }; },
-    async code(body, { who }) { await this.sendCode('admin', who); return { data: { ok: true } }; },
-    async verify(body, { who }) {
+    me(body, { who }) { return { data: who ? this.adminState() : { ok: false } }; },
+
+    // Крок 1: пошта й пароль. Під час першого входу або коли пароль забуто, пароль стане новим після коду з листа
+    async login(body, { ip }) {
+      const email = mail(body.email);
+      const password = String(body.password ?? '').slice(0, 200);
+      if (!this.allow(`admin-ip:${await sha(ip)}`, 30, HOUR) || !this.allow(`admin:${email}`, 10, HOUR / 4)) throw new Oops('Забагато спроб. Спробуй за 15 хвилин.', 429);
+      const known = ADMINS.includes(await sha(email));
+      if (!known || (body.reset !== true && (await this.checkPassword(email, password)) === false)) throw new Oops('Пошта або пароль не підходять');
+      if (password.length < 5) throw new Oops('Пароль має містити щонайменше 5 знаків');
+      await this.sendCode('admin', email);
+      return { data: { ok: true } };
+    },
+
+    // Крок 2: код із листа
+    async verify(body) {
+      const who = mail(body.email);
+      const password = String(body.password ?? '').slice(0, 200);
+      if (!ADMINS.includes(await sha(who))) throw new Oops('Пошта або пароль не підходять');
+      if (!this.allow(`admin-verify:${who}`, 20, HOUR / 4)) throw new Oops('Забагато спроб. Спробуй за 15 хвилин.', 429);
+      const right = await this.checkPassword(who, password);
+      const fresh = right === null || body.reset === true;
+      if (!fresh && !right) throw new Oops('Пошта або пароль не підходять');
+      if (password.length < 5) throw new Oops('Пароль має містити щонайменше 5 знаків');
       const token = await this.checkCode('admin', who, body.code);
+      if (fresh) {
+        const salt = randomHex();
+        this.sql.exec('INSERT INTO admins VALUES (?,?,?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt, hash=excluded.hash', who, salt, await stretch(password, salt));
+        // Після зміни пароля старі входи перестають діяти
+        this.sql.exec("DELETE FROM sessions WHERE kind='admin' AND email=? AND hash<>?", who, await sha(token));
+        this.log(who, 'Задано новий пароль');
+      }
       this.log(who, 'Вхід в адмінку');
       return { data: this.adminState(), cookie: token };
     },
