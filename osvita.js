@@ -36,6 +36,12 @@
       const cells = rows.filter((l) => !/^[|\s:-]+$/.test(l)).map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim())));
       return `<div class="scroll"><table><thead><tr>${cells[0].map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${cells.slice(1).map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     }
+    // Рядок, повністю виділений жирним, це підзаголовок, а короткий рядок із двокрапкою підводить до списку чи таблиці
+    if (rows.length === 1) {
+      const t = rows[0].match(/^\*\*([^*]+)\*\*$/);
+      if (t) return `<h2>${inline(t[1])}</h2>`;
+      if (/^[^-•\d#|].{0,80}:$/.test(rows[0])) return `<p class="led">${inline(rows[0])}</p>`;
+    }
     let out = '', list = '', para = [];
     const flush = () => { if (para.length) out += `<p>${para.join('<br>')}</p>`; para = []; };
     const close = () => { if (list) out += `</${list}>`; list = ''; };
@@ -60,7 +66,7 @@
   function selfCheck(i, k, q, n) {
     const key = `${i}.${k}.${n}`;
     const a = self[key];
-    return `<fieldset><legend>Перевір себе. ${E(q.q)}</legend><div data-self="${key}">${options(`s${n}`, q.o, a)}</div><div role="status">${verdict(q, a)}</div></fieldset>`;
+    return `<fieldset><legend>${E(q.q)}</legend><div data-self="${key}">${options(`s${n}`, q.o, a)}</div><div role="status">${verdict(q, a)}</div></fieldset>`;
   }
 
   function qr(url) {
@@ -94,7 +100,7 @@
       const last = k === m.lessons.length - 1;
       const next = !last ? `<a class="btn" href="#urok-${i + 1}-${k + 2}">До наступного уроку</a>` : m.passed ? '<a class="btn" href="#kurs">До курсу</a>' : `<a class="btn" href="#test-${i + 1}">До тесту модуля</a>`;
       const side = `<aside class="gap"><nav aria-label="Уроки модуля" style="display:block"><h3>Модуль ${i + 1}. ${E(m.title)}</h3><ol class="ch">${m.lessons.map((x, n) => `<li><a href="#urok-${i + 1}-${n + 1}" ${n === k ? 'aria-current="page"' : ''}>${E(x.title)}</a></li>`).join('')}</ol></nav></aside>`;
-      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}<div>${next}</div></div>${side}</div></div>`;
+      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.length ? `<section class="self"><h2>Перевір себе</h2>${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}</section>` : ''}<div>${next}</div></div>${side}</div></div>`;
     },
 
     test(i) {
@@ -124,7 +130,22 @@
 
     cert() {
       const c = D.cert;
-      return `<div class="gap"><h1 class="noprint">Є! Курс пройдено</h1>${c.status === 'дійсний' ? '' : '<p class="no">Цей сертифікат анульовано. Напиши нам, якщо це помилка.</p>'}<div class="cert">${logo(5, 'class="bg"')}<b>Медіа Дотичне</b><h2>Сертифікат про проходження курсу</h2><div class="who">${E(c.name)}</div><p>${E(c.text || `Курс «${c.course}»`)}</p>${c.hours ? `<p>Обсяг: ${E(c.hours)}</p>` : ''}<div class="row"><div class="qr" role="img" aria-label="QR-код для перевірки сертифіката">${qr(c.url)}</div><div><b>${E(c.no)}</b><br>Дата видачі: ${E(c.date)}${c.signer ? `<br>${E(c.signer)}` : ''}</div></div></div><div class="row noprint"><button class="btn" data-act="print">Зберегти у PDF або роздрукувати</button><a class="link" href="${E(c.url)}">Сторінка перевірки</a><a class="link" href="#kurs">До курсу</a></div></div>`;
+      const head = '<h1 class="noprint">Є! Курс пройдено</h1>';
+      if (c.status !== 'дійсний') return `<div class="gap">${head}<p class="no">Цей сертифікат анульовано. Напиши нам, якщо це помилка.</p><div><a class="link" href="#kurs">До курсу</a></div></div>`;
+      // Ім'я стоїть у два рядки, а довге зменшується, щоб не торкатися кола
+      const [first, ...rest] = c.name.trim().split(/\s+/);
+      const lines = [first, rest.join(' ')].filter(Boolean);
+      const size = Math.min(24, 185 / (Math.max(...lines.map((x) => x.length)) * 0.65)).toFixed(2);
+      const [who, ...post] = (c.signer || 'Яромир Кульгавець, голова ГО «Медіа Дотичне»').split(',');
+      const role = post.join(',').trim();
+      return `<div class="gap">${head}<div class="cert"><div class="sheet">
+        <svg class="bg" viewBox="0 0 233 231" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><circle cx="86.6" cy="145.7" r="81"/><path d="M87.1 5.2 222.8 198.9"/></svg>
+        <div class="top"><div class="brand">${logo(10)}<span>Медіа<br><b>Дотичне</b></span></div><img class="ccl" src="/images/partners/ccl-white.svg" alt="Центр громадянських свобод"><img class="eu" src="/images/partners/eu-funded-white.png" alt="Funded by the European Union"></div>
+        <h2>Сертифікат про проходження курсу «${E(c.course)}»</h2>
+        <div class="who" style="--size:${size}">${lines.map(E).join('<br>')}</div>
+        <div class="foot"><div class="qr" role="img" aria-label="QR-код для перевірки сертифіката">${qr(c.url)}</div><div>${E(c.no)}<br>${E(c.date)}</div><div>${E(who.trim())}${role ? `<br>${E(role.charAt(0).toUpperCase() + role.slice(1))}` : ''}</div></div>
+        <p class="fund">Цей курс фінансується Європейським Союзом у межах реалізації субгранту, наданого Центром громадянських свобод. Його зміст є відповідальністю ГО «Медіа Дотичне» і не обов'язково відображає погляди Центру громадянських свобод та Європейського Союзу.</p>
+      </div></div><div class="row noprint"><button class="btn" data-act="print">Зберегти у PDF або роздрукувати</button><a class="link" href="${E(c.url)}">Сторінка перевірки</a><a class="link" href="#kurs">До курсу</a></div></div>`;
     },
   };
 

@@ -25,7 +25,6 @@ input[type=checkbox],input[type=radio]{accent-color:var(--ink);width:22px;height
 .ch{list-style:none;padding:0}.ch button{display:flex;gap:14px;width:100%;text-align:start;background:none;border:0;border-bottom:1px solid var(--line);min-height:48px;align-items:center;cursor:pointer;padding:8px 0}.ch [aria-current]{font-weight:700}.ch span{width:42px;color:var(--mute)}
 fieldset{border:0;border-top:1px solid var(--line);padding:20px 0;margin:0}legend{float:left;width:100%;font-weight:600;font-size:18px;margin-bottom:8px}legend+*{clear:both}.opt{display:flex;gap:12px;padding:10px 0;cursor:pointer}
 .good{color:var(--ok);font-weight:600}.no{color:var(--bad);font-weight:600}
-.cert{border:1px solid var(--ink);padding:clamp(20px,4vw,52px);display:grid;gap:18px;position:relative;overflow:hidden;background:#fff;color:#000;max-width:900px}.cert .bg{position:absolute;right:-60px;top:-40px;width:340px;opacity:.09}.cert .who{font-size:clamp(28px,5vw,46px);font-weight:600;line-height:1.1;overflow-wrap:anywhere}.qr{border:1px solid #000;width:96px;height:96px;display:grid;place-items:center;text-align:center;font-size:13px;line-height:1.25;padding:6px}
 .task{border-top:1px solid var(--line);padding:20px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:center}
 .work{background:var(--soft);padding:18px 20px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch}
 table{width:100%;border-collapse:collapse}th{text-align:start;font-size:14px;color:var(--mute);font-weight:600}th,td{padding:12px 12px 12px 0;border-bottom:1px solid var(--line);vertical-align:middle}
@@ -40,10 +39,26 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--ink);padding
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 a{color:inherit;text-underline-offset:4px}a.logo{text-decoration:none}a.btn{display:inline-flex;align-items:center;text-decoration:none}nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;border-bottom:3px solid transparent;font-weight:600;color:var(--mute)}a.link{display:inline-flex;align-items:center}
 .narrow{max-width:640px}.narrow th{padding-inline-end:24px}
-.text{display:grid;gap:16px}.text ul,.text ol{padding-inline-start:24px;max-width:66ch}.text table{max-width:80ch}.scroll{overflow-x:auto}
+/* Текст уроку: вступ більший, підзаголовки з повітрям, списки й таблиці відділені від абзаців */
+.text{display:grid;gap:22px;font-size:18px;line-height:1.7;font-weight:400}.text>*{min-width:0}.text b{font-weight:700}
+.lesson .text:not(.adult){margin-top:16px}.lesson .text:not(.adult)>p:first-child{font-size:clamp(20px,2.2vw,23px);line-height:1.5;font-weight:500;padding-bottom:6px}
+.text h2{font-size:clamp(23px,2.6vw,28px);margin-top:26px;text-wrap:balance}.text>h2:first-child{margin-top:0}.text .led{font-weight:700;margin:14px 0 -8px}
+.text ul,.text ol{display:grid;gap:12px;padding-inline-start:28px;max-width:62ch}.text li{padding-inline-start:6px}.text li::marker{font-weight:700}
+.scroll{overflow-x:auto}.text table{line-height:1.5;font-size:17px;border-top:2px solid var(--ink)}.text th,.text td{vertical-align:top;padding:14px 20px 14px 0}.text td:first-child{font-weight:600}
 .video iframe{width:100%;height:100%;border:0}.video:has(iframe){padding:0;display:block}
-.adult{border:1px solid var(--line);padding:20px;align-self:start}.ch a{display:flex;gap:14px;border-bottom:1px solid var(--line);min-height:48px;align-items:center;padding:8px 0;text-decoration:none}
-.qr svg{width:100%;height:100%;display:block}.cert .qr{padding:0;border:0;width:112px;height:112px}
+.adult{background:var(--soft);padding:clamp(20px,3vw,32px);margin-top:24px;font-size:17px}.self{margin-top:28px}.self h2{font-size:clamp(23px,2.6vw,28px);margin-bottom:18px}
+.ch a{display:flex;gap:14px;border-bottom:1px solid var(--line);min-height:48px;align-items:center;padding:8px 0;text-decoration:none}
+/* Сертифікат: аркуш А4, усі розміри в міліметрах аркуша (--m), тож на екрані він просто зменшена копія друку */
+.cert{container-type:inline-size;width:100%;max-width:1000px;aspect-ratio:297/210;overflow:hidden;background:#000}
+.sheet{--m:calc(100cqw/297);position:relative;width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font-size:calc(var(--m)*4.5);line-height:1.5}.sheet>*{position:absolute}.sheet b{font-weight:700}
+.sheet .bg{width:calc(var(--m)*146.5);left:calc(var(--m)*179.1);top:calc(var(--m)*45.3);opacity:.34;overflow:visible}
+.sheet .top{left:calc(var(--m)*18);right:calc(var(--m)*18);top:calc(var(--m)*16);height:calc(var(--m)*16);display:flex;align-items:center}
+.brand{display:flex;align-items:center;gap:calc(var(--m)*4);margin-inline-end:auto;font-size:calc(var(--m)*6.8);line-height:1.08;font-weight:400}.brand svg{width:calc(var(--m)*15.5);height:calc(var(--m)*15.5);overflow:visible}
+.ccl{height:calc(var(--m)*14.5);margin-inline-end:calc(var(--m)*10)}.eu{height:calc(var(--m)*16)}
+.sheet h2{left:calc(var(--m)*18);bottom:calc(var(--m)*139.5);width:calc(var(--m)*200);font-size:calc(var(--m)*6.6);line-height:1.3;font-weight:500}
+.sheet .who{left:calc(var(--m)*17);top:calc(var(--m)*75);font-size:calc(var(--m)*var(--size));line-height:1.08;font-weight:600;letter-spacing:-.012em;white-space:nowrap}
+.foot{left:calc(var(--m)*18);bottom:calc(var(--m)*34);display:flex;gap:calc(var(--m)*9);align-items:flex-end;white-space:nowrap}.qr{width:calc(var(--m)*25);height:calc(var(--m)*25)}.qr svg{width:100%;height:100%;display:block}.qr rect{fill:none}.qr path{fill:#fff}
+.sheet .fund{left:calc(var(--m)*18);bottom:calc(var(--m)*14);width:calc(var(--m)*146);font-size:calc(var(--m)*3.1);line-height:1.45;color:#d6d6d6}
 .box{border-top:1px solid var(--ink);padding:20px 0}.box>summary{cursor:pointer;font-weight:600;font-size:18px;min-height:44px}.box[open]>summary{margin-bottom:16px}.sub{border-inline-start:3px solid var(--line);padding-inline-start:clamp(12px,2vw,24px)}
 .err{white-space:pre-line}textarea.big{min-height:360px}
-@media print{header,.noprint,#toast{display:none!important}main{padding:0}body{background:#fff}.cert{max-width:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}@page{size:A4 landscape;margin:12mm}}
+@media print{header,.noprint,#toast{display:none!important}main{padding:0;max-width:none;margin:0}body{background:#fff}html:has(.cert),body:has(.cert){background:#000;print-color-adjust:exact;-webkit-print-color-adjust:exact}.cert{width:297mm;height:209.9mm;max-width:none;aspect-ratio:auto;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}@page{size:A4 landscape;margin:0}}
