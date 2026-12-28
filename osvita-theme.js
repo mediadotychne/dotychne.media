@@ -14,8 +14,15 @@
   apply(); // одразу, щоб сторінка не блимала
   system.addEventListener('change', apply);
   addEventListener('storage', (e) => { if (e.key === 'osvita.theme') { chosen = e.newValue; apply(); } });
+  // Кнопка «Вгору» з'являється, коли сторінку прогорнули більш як на екран
+  const arrow = () => { const u = document.getElementById('up'); if (u) u.hidden = scrollY < innerHeight * 0.8; };
+  addEventListener('scroll', arrow, { passive: true });
   document.addEventListener('DOMContentLoaded', () => {
     apply();
+    document.getElementById('up')?.addEventListener('click', () => {
+      scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      document.getElementById('main')?.focus({ preventScroll: true });
+    });
     document.getElementById('theme')?.addEventListener('click', () => {
       chosen = now() === 'dark' ? 'light' : 'dark';
       try { localStorage.setItem('osvita.theme', chosen); } catch (e) {}

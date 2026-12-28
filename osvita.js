@@ -67,7 +67,7 @@
   };
   const options = (name, list, chosen) => list.map((o, i) => `<label class="opt"><input type="radio" name="${name}" value="${i}" ${chosen === i ? 'checked' : ''}><span>${E(o)}</span></label>`).join('');
   const marks = (list) => `<ul class="ch">${list.map(([t, ok]) => `<li class="${ok ? 'good' : 'no'}">${ok ? 'Є' : 'Бракує'}: ${E(t.charAt(0).toLowerCase() + t.slice(1))}</li>`).join('')}</ul>`;
-  const back = (href, text) => `<p class="noprint"><a class="link" href="${href}">${text}</a></p>`;
+  const back = (href, text) => `<p class="noprint back"><a class="btn" href="${href}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 12H5M12 5l-7 7 7 7"/></svg>${text}</a></p>`;
 
   const verdict = (q, a) => (a === undefined ? '' : `<p class="${a === q.a ? 'good' : 'no'}">${a === q.a ? 'Так, правильно.' : 'Не зовсім.'} ${E(q.why || '')}</p>`);
   function selfCheck(i, k, q, n) {
@@ -99,7 +99,7 @@
       const saved = keep.get('last');
       const last = M[saved.module]?.lessons?.[saved.lesson] ? saved : {};
       const lead = D.cert ? 'Курс пройдено, а сертифікат зберігається тут.' : all ? 'Усі модулі вже позаду, лишилося написати фінальну роботу.' : next && !next.ready ? `Пройдено ${done} з ${M.length} модулів. Наступний ще готується, і щойно він буде готовий, він з'явиться тут.` : `Пройдено ${done} з ${M.length} модулів. Можна зробити перерву будь-коли й потім продовжити з того самого місця.`;
-      return `<div class="gap"><h1>${E(D.course.title)}</h1><p class="mute">${lead}</p></div><div class="mt">${M.map((m, i) => `<div class="mod ${m.open || m.passed ? '' : 'lock'}">${ring(m.passed ? 100 : 0)}<div><h2>${i + 1}. ${E(m.title)}</h2><span class="small">${E(m.about)}</span></div>${m.passed ? `<a class="link end" href="#urok-${i + 1}-1">Пройдено, переглянути</a>` : m.open ? `<a class="btn" href="#urok-${i + 1}-${last.module === i ? last.lesson + 1 : 1}">${last.module === i ? 'Продовжити' : 'Почати'}</a>` : `<span class="end small">${m.ready ? 'Відкриється після тесту' : 'Незабаром'}</span>`}</div>`).join('')}
+      return `<div class="gap"><h1>${E(D.course.title)}</h1><p class="mute">${lead}</p></div><div class="mt">${M.map((m, i) => `<div class="mod ${m.open || m.passed ? '' : 'lock'}">${ring(m.passed ? 100 : 0)}<div><h2>${i + 1}. ${E(m.title)}</h2><span class="small">${E(m.about)}</span></div>${m.passed ? `<a class="btn o" href="#urok-${i + 1}-1">Пройдено, переглянути</a>` : m.open ? `<a class="btn" href="#urok-${i + 1}-${last.module === i ? last.lesson + 1 : 1}">${last.module === i ? 'Продовжити' : 'Почати'}</a>` : `<span class="end small">${m.ready ? 'Відкриється після тесту' : 'Незабаром'}</span>`}</div>`).join('')}
         <div class="mod ${all ? '' : 'lock'}">${ring(st === 'cert' ? 100 : 0)}<div><h2>Фінальна робота</h2><span class="small">${D.person.role === 4 ? 'Розбір своєї ситуації' : 'План заняття для своєї групи'}</span></div>${D.cert ? '<a class="btn" href="#sertyfikat">Мій сертифікат</a>' : all ? `<a class="btn" href="#robota">${st === 'review' ? 'Переглянути' : st === 'back' ? 'Доопрацювати' : 'Написати'}</a>` : '<span class="end small">Після всіх модулів</span>'}</div></div>`;
     },
 
@@ -109,7 +109,7 @@
       const last = k === m.lessons.length - 1;
       const next = !last ? `<a class="btn" href="#urok-${i + 1}-${k + 2}">До наступного уроку</a>` : m.passed ? '<a class="btn" href="#kurs">До курсу</a>' : `<a class="btn" href="#test-${i + 1}">До тесту модуля</a>`;
       const side = `<aside class="gap"><nav aria-label="Уроки модуля" style="display:block"><h3>Модуль ${i + 1}. ${E(m.title)}</h3><ol class="ch">${m.lessons.map((x, n) => `<li><a href="#urok-${i + 1}-${n + 1}" ${n === k ? 'aria-current="page"' : ''}>${E(x.title)}</a></li>`).join('')}</ol></nav></aside>`;
-      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.length ? `<section class="self"><h2>Перевір себе</h2>${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}</section>` : ''}<div class="row">${next}${k ? `<a class="link" href="#urok-${i + 1}-${k}">До попереднього уроку</a>` : ''}</div></div>${side}</div></div>`;
+      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.length ? `<section class="self"><h2>Перевір себе</h2>${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}</section>` : ''}<div class="row">${next}${k ? `<a class="btn o" href="#urok-${i + 1}-${k}">До попереднього уроку</a>` : ''}</div></div>${side}</div></div>`;
     },
 
     test(i) {
@@ -139,8 +139,8 @@
 
     cert() {
       const c = D.cert;
-      const head = '<h1 class="noprint">Є! Курс пройдено</h1>';
-      if (c.status !== 'дійсний') return `<div class="gap">${head}<p class="no">Цей сертифікат анульовано. Напиши нам, якщо це помилка.</p><div><a class="link" href="#kurs">До курсу</a></div></div>`;
+      const head = `<div class="noprint">${back('#kurs', 'До курсу')}<h1>Є! Курс пройдено</h1></div>`;
+      if (c.status !== 'дійсний') return `<div class="gap">${head}<p class="no">Цей сертифікат анульовано. Напиши нам, якщо це помилка.</p></div>`;
       // Ім'я стоїть у два рядки, а довге зменшується, щоб не торкатися кола
       const [first, ...rest] = c.name.trim().split(/\s+/);
       const lines = [first, rest.join(' ')].filter(Boolean);
@@ -154,7 +154,7 @@
         <div class="who" style="--size:${size}">${lines.map(E).join('<br>')}</div>
         <div class="foot"><div class="qr" role="img" aria-label="QR-код для перевірки сертифіката">${qr(c.url)}</div><div>${E(c.no)}<br>${E(c.date)}</div><div>${E(who.trim())}${role ? `<br>${E(role.charAt(0).toUpperCase() + role.slice(1))}` : ''}</div></div>
         <p class="fund">Цей курс фінансується Європейським Союзом у межах реалізації субгранту, наданого Центром громадянських свобод. Його зміст є відповідальністю ГО «Медіа Дотичне» і не обов'язково відображає погляди Центру громадянських свобод та Європейського Союзу.</p>
-      </div></div><div class="row noprint"><button class="btn" data-act="print">Зберегти у PDF або роздрукувати</button><a class="link" href="${E(c.url)}">Сторінка перевірки</a><a class="link" href="#kurs">До курсу</a></div></div>`;
+      </div></div><div class="row noprint"><button class="btn" data-act="print">Зберегти у PDF або роздрукувати</button><a class="btn o" href="${E(c.url)}">Сторінка перевірки</a></div></div>`;
     },
   };
 

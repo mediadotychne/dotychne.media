@@ -497,7 +497,10 @@
   .not-found a:hover { background: rgba(255,255,255,0.06); }
 
   @media (max-width: 768px) {
-    nav { padding: 16px 20px; }
+    nav { padding: 8px 20px; }
+    .nav-logo, .nav-back { min-height: 44px; white-space: nowrap; }
+    .nav-logo { gap: 8px; }
+    .nav-logo-text { font-size: 14px; letter-spacing: 0.08em; }
     article { padding: 100px 20px 80px; }
     .related-section { padding: 0 20px 60px; }
     .related-grid { grid-template-columns: 1fr; }

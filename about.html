@@ -619,11 +619,11 @@
     .what-item { grid-template-columns: 1fr; gap: 8px; }
     .team-grid { grid-template-columns: 1fr; }
     .fact-row { grid-template-columns: 1fr; gap: 6px; }
-    .nav-links { display: flex; gap: 20px; }
-    .nav-links li:nth-child(n+3) { display: none; }
-    .nav-links a { font-size: 11px; }
-    .nav-logo-text { font-size: 13px; letter-spacing: 0.08em; }
-    .nav-logo { gap: 8px; }
+    nav { flex-wrap: wrap; gap: 4px 0; padding: 16px 24px 8px; }
+    .nav-logo { min-height: 44px; }
+    .nav-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; width: 100%; }
+    .nav-links a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; font-size: 12px; letter-spacing: 0.04em; }
+    .nav-links a::after { bottom: 8px; }
   }
 </style>
 <link rel="stylesheet" href="a11y.css">
