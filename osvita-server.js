@@ -63,8 +63,8 @@ export async function certPage(env, path) {
   const c = m ? await stub(env).publicCert(`МД-${m[1]}-ПЗ-${m[2]}`, m[3]) : null;
   const rows = c && [['Номер', c.no], ['Кому видано', c.name], ['Курс', c.course], ...(c.hours ? [['Обсяг', c.hours]] : []), ['Дата видачі', c.date]];
   const html = `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>Перевірка сертифіката · Медіа Дотичне</title>
-<link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/osvita.css"></head><body>
-<header><a class="logo" href="/">Медіа Дотичне</a></header><main><div class="gap"><h1>${c ? (c.status === 'дійсний' ? 'Сертифікат дійсний' : 'Сертифікат анульовано') : 'Такого сертифіката немає'}</h1>
+<link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/osvita.css"><script src="/osvita-theme.js"></script></head><body>
+<header><a class="logo" href="/">Медіа Дотичне</a><button id="theme" class="link" type="button" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg><span></span></button></header><main><div class="gap"><h1>${c ? (c.status === 'дійсний' ? 'Сертифікат дійсний' : 'Сертифікат анульовано') : 'Такого сертифіката немає'}</h1>
 ${c ? `<table class="narrow"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>` : '<p>Перевір, чи посилання відкрилося повністю. Якщо все правильно, а сертифікат не знаходиться, напиши нам на media.dotychne@gmail.com.</p>'}
 </div></main></body></html>`;
   return new Response(html, { status: c ? 200 : 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' } });

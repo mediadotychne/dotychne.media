@@ -16,6 +16,13 @@
   let timer;
 
   const toast = (m) => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 5000); };
+  // Незавершений тест і останній відкритий урок лишаються в браузері, щоб їх не загубити
+  const keep = {
+    get: (k) => { try { return JSON.parse(localStorage.getItem(`osvita.${k}`)) || {}; } catch (e) { return {}; } },
+    set: (k, v) => { try { localStorage.setItem(`osvita.${k}`, JSON.stringify(v)); } catch (e) {} },
+    clear: () => { try { ['test', 'last'].forEach((k) => localStorage.removeItem(`osvita.${k}`)); } catch (e) {} },
+  };
+  const loadAnswers = () => { const t = location.hash.match(/^#test-(\d+)$/); const k = keep.get('test'); return t && k.module === t[1] - 1 ? k.list || {} : {}; };
   const store = { get: () => { try { return sessionStorage.getItem('work') || ''; } catch (e) { return ''; } }, set: (v) => { try { sessionStorage.setItem('work', v); } catch (e) {} } };
 
   async function api(action, body = {}) {
@@ -89,9 +96,11 @@
       const all = done === M.length;
       const st = D.person.state;
       const next = M.find((m) => !m.passed);
+      const saved = keep.get('last');
+      const last = M[saved.module]?.lessons?.[saved.lesson] ? saved : {};
       const lead = D.cert ? 'Курс пройдено, а сертифікат зберігається тут.' : all ? 'Усі модулі вже позаду, лишилося написати фінальну роботу.' : next && !next.ready ? `Пройдено ${done} з ${M.length} модулів. Наступний ще готується, і щойно він буде готовий, він з'явиться тут.` : `Пройдено ${done} з ${M.length} модулів. Можна зробити перерву будь-коли й потім продовжити з того самого місця.`;
-      return `<div class="gap"><h1>${E(D.course.title)}</h1><p class="mute">${lead}</p></div><div class="mt">${M.map((m, i) => `<div class="mod ${m.open || m.passed ? '' : 'lock'}">${ring(m.passed ? 100 : 0)}<div><h3>${i + 1}. ${E(m.title)}</h3><span class="small">${E(m.about)}</span></div>${m.passed ? `<a class="link end" href="#urok-${i + 1}-1">Пройдено, переглянути</a>` : m.open ? `<a class="btn" href="#urok-${i + 1}-1">Почати</a>` : `<span class="end small">${m.ready ? 'Відкриється після тесту' : 'Незабаром'}</span>`}</div>`).join('')}
-        <div class="mod ${all ? '' : 'lock'}">${ring(st === 'cert' ? 100 : 0)}<div><h3>Фінальна робота</h3><span class="small">${D.person.role === 4 ? 'Розбір своєї ситуації' : 'План заняття для своєї групи'}</span></div>${D.cert ? '<a class="btn" href="#sertyfikat">Мій сертифікат</a>' : all ? `<a class="btn" href="#robota">${st === 'review' ? 'Переглянути' : st === 'back' ? 'Доопрацювати' : 'Написати'}</a>` : '<span class="end small">Після всіх модулів</span>'}</div></div>`;
+      return `<div class="gap"><h1>${E(D.course.title)}</h1><p class="mute">${lead}</p></div><div class="mt">${M.map((m, i) => `<div class="mod ${m.open || m.passed ? '' : 'lock'}">${ring(m.passed ? 100 : 0)}<div><h2>${i + 1}. ${E(m.title)}</h2><span class="small">${E(m.about)}</span></div>${m.passed ? `<a class="link end" href="#urok-${i + 1}-1">Пройдено, переглянути</a>` : m.open ? `<a class="btn" href="#urok-${i + 1}-${last.module === i ? last.lesson + 1 : 1}">${last.module === i ? 'Продовжити' : 'Почати'}</a>` : `<span class="end small">${m.ready ? 'Відкриється після тесту' : 'Незабаром'}</span>`}</div>`).join('')}
+        <div class="mod ${all ? '' : 'lock'}">${ring(st === 'cert' ? 100 : 0)}<div><h2>Фінальна робота</h2><span class="small">${D.person.role === 4 ? 'Розбір своєї ситуації' : 'План заняття для своєї групи'}</span></div>${D.cert ? '<a class="btn" href="#sertyfikat">Мій сертифікат</a>' : all ? `<a class="btn" href="#robota">${st === 'review' ? 'Переглянути' : st === 'back' ? 'Доопрацювати' : 'Написати'}</a>` : '<span class="end small">Після всіх модулів</span>'}</div></div>`;
     },
 
     lesson(i, k) {
@@ -100,7 +109,7 @@
       const last = k === m.lessons.length - 1;
       const next = !last ? `<a class="btn" href="#urok-${i + 1}-${k + 2}">До наступного уроку</a>` : m.passed ? '<a class="btn" href="#kurs">До курсу</a>' : `<a class="btn" href="#test-${i + 1}">До тесту модуля</a>`;
       const side = `<aside class="gap"><nav aria-label="Уроки модуля" style="display:block"><h3>Модуль ${i + 1}. ${E(m.title)}</h3><ol class="ch">${m.lessons.map((x, n) => `<li><a href="#urok-${i + 1}-${n + 1}" ${n === k ? 'aria-current="page"' : ''}>${E(x.title)}</a></li>`).join('')}</ol></nav></aside>`;
-      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.length ? `<section class="self"><h2>Перевір себе</h2>${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}</section>` : ''}<div>${next}</div></div>${side}</div></div>`;
+      return `${back('#kurs', 'До курсу')}<div class="gap"><h1>${E(l.title)}</h1><div class="lesson"><div class="gap">${video(l.video)}<div class="text">${rich(l.text)}</div>${l.adult ? `<div class="adult text"><h2>Для тих, хто працює з дітьми</h2>${rich(l.adult)}</div>` : ''}${l.self.length ? `<section class="self"><h2>Перевір себе</h2>${l.self.map((q, n) => selfCheck(i, k, q, n)).join('')}</section>` : ''}<div class="row">${next}${k ? `<a class="link" href="#urok-${i + 1}-${k}">До попереднього уроку</a>` : ''}</div></div>${side}</div></div>`;
     },
 
     test(i) {
@@ -159,7 +168,7 @@
     const i = a - 1;
     const m = D.course.modules[i];
     const seen = m && (m.open || m.passed);
-    if (kind === 'urok' && seen && m.lessons[b - 1]) return V.lesson(i, b - 1);
+    if (kind === 'urok' && seen && m.lessons[b - 1]) { if (!m.passed) keep.set('last', { module: i, lesson: b - 1 }); return V.lesson(i, b - 1); }
     if (kind === 'test' && seen) return result && result.module === i ? V.result(i) : V.test(i);
     if (kind === 'robota' && !D.cert && D.course.modules.every((x) => x.passed)) return V.final();
     if (kind === 'sertyfikat' && D.cert) return V.cert();
@@ -169,6 +178,8 @@
   function draw(top = true) {
     $('head').innerHTML = D.auth ? `<div class="row"><span>${E(D.person?.name || D.email || '')}</span><button class="link" data-act="logout">Вийти</button></div>` : '';
     $('main').innerHTML = route();
+    const h = $('main').querySelector('h1')?.textContent || 'Навчання';
+    document.title = h.includes('Медіа Дотичне') ? h : `${h} · Медіа Дотичне`;
     if (top) { scrollTo(0, 0); $('main').focus({ preventScroll: true }); }
   }
   const go = (hash) => { if (location.hash === hash) draw(); else location.hash = hash; };
@@ -187,6 +198,7 @@
       const res = await api('test', { module: i, answers: list });
       result = { ...res.result, module: i };
       answers = {};
+      keep.set('test', {});
       D = res;
       draw();
     },
@@ -201,7 +213,7 @@
     relogin() { step = 'login'; draw(); },
     policy() { $('pol').showModal(); $('pol').scrollTop = 0; },
     polx() { $('pol').close(); },
-    async logout() { D = await api('logout'); step = 'login'; email = ''; answers = {}; self = {}; result = null; store.set(''); history.replaceState(null, '', location.pathname); draw(); },
+    async logout() { D = await api('logout'); step = 'login'; email = ''; answers = {}; self = {}; result = null; store.set(''); keep.clear(); history.replaceState(null, '', location.pathname); draw(); },
     async more(v) { D = await api('more', { module: Number(v) }); draw(false); },
     async human() { const work = $('work').value; if (work.trim().length < 40) throw new Error('Напиши трохи докладніше, хоча б кілька речень'); await sendWork('human', work); },
     print() { print(); },
@@ -216,7 +228,7 @@
   document.addEventListener('change', (e) => {
     if (e.target.id === 'role') { const on = e.target.value === '5'; $('other').hidden = !on; $('otherText').required = on; if (on) $('otherText').focus(); return; }
     const t = e.target.closest('[data-answer]');
-    if (t) { answers[t.dataset.answer] = Number(e.target.value); return; }
+    if (t) { answers[t.dataset.answer] = Number(e.target.value); keep.set('test', { module: Number(t.closest('form').dataset.v), list: answers }); return; }
     const s = e.target.closest('[data-self]');
     if (s) {
       // Міняємо лише саму відповідь, щоб відео вище не починалося спочатку
@@ -227,7 +239,8 @@
     }
   });
   document.addEventListener('input', (e) => { if (e.target.id === 'work') store.set(e.target.value); });
-  addEventListener('hashchange', () => { answers = {}; result = null; draw(); });
+  addEventListener('hashchange', () => { answers = loadAnswers(); result = null; draw(); });
 
+  answers = loadAnswers();
   api('me').then((d) => { D = d; draw(); }, (err) => { draw(); toast(err.message); });
 })();
