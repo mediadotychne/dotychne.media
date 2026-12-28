@@ -14,13 +14,15 @@
   let query = '';
   let tryout = null;
   let timer;
+  // Який курс відкрито в адмінці, пам'ятає ця вкладка
+  const course = (id) => { try { if (id) sessionStorage.setItem('osvita.admin', id); return sessionStorage.getItem('osvita.admin') || ''; } catch (e) { return id || D.id || ''; } };
 
   const toast = (m) => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 6000); };
   const date = (ms) => new Date(ms).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   async function api(action, body = {}) {
     let res;
-    try { res = await fetch(`/osvita/admin/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error("Немає зв'язку. Перевір інтернет і спробуй ще раз."); }
+    try { res = await fetch(`/osvita/admin/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course: course(), ...body }) }); } catch (e) { throw new Error("Немає зв'язку. Перевір інтернет і спробуй ще раз."); }
     const data = await res.json().catch(() => ({ error: 'Щось пішло не так. Спробуй ще раз за хвилину.' }));
     if (!res.ok) { if (res.status === 401) { if (dirty) throw new Error('Вхід застарів. Завантаж курс файлом, щоб не втратити зміни, і онови сторінку.'); D = { ok: false }; step = 'login'; draw(); } throw new Error(data.error); }
     return data;
@@ -28,6 +30,7 @@
   function take(d) {
     if (d.message) toast(d.message);
     D = d;
+    if (D.id) course(D.id);
     if (D.ok && !dirty) C = structuredClone(D.draft);
   }
 
@@ -55,15 +58,16 @@
       const works = D.people.filter((p) => p.state === 'review').map((p) => `<div class="task"><div><h3>${E(p.name)} чекає, щоб роботу прочитала людина</h3><span class="mute">${E(p.role)}, ${E(p.group)}</span></div><a class="btn" href="#robota-${p.id}">Відкрити</a></div>`);
       const asks = D.people.flatMap((p) => p.asks.map((a) => `<div class="task"><div><h3>${E(p.name)} просить ще одну спробу</h3><span class="mute">Тест модуля ${a.n}</span></div><button class="btn" data-act="give" data-id="${p.id}" data-v="${E(a.module)}">Дати спробу</button></div>`));
       const rows = works.concat(asks);
-      return `<h1>${rows.length ? 'Справи на сьогодні' : 'Усе зроблено'}</h1><div class="mt">${rows.join('') || `<p>Нових робіт і запитань немає.${D.published ? '' : ' Курс ще не опубліковано, зроби це на сторінці <a href="#kurs">«Курс»</a>.'}</p>`}</div><details class="box mt"><summary>Що робили в адмінці</summary><table class="stack"><thead><tr><th>Коли</th><th>Хто</th><th>Що</th></tr></thead><tbody>${D.log.map((l) => `<tr><td data-l="Коли">${date(l.at)}</td><td data-l="Хто">${E(l.who)}</td><td data-l="Що">${E(l.what)}</td></tr>`).join('')}</tbody></table></details>`;
+      const other = D.courses.filter((c) => c.id !== D.id && c.tasks).map((c) => `<div class="task"><div><h3>На курсі «${E(c.title)}» теж є справи</h3><span class="mute">Усього: ${c.tasks}</span></div><button class="btn o" data-act="switch" data-v="${c.id}">Перейти</button></div>`);
+      return `<h1>${rows.length || other.length ? 'Справи на сьогодні' : 'Усе зроблено'}</h1><div class="mt">${rows.concat(other).join('') || `<p>Нових робіт і запитань немає.${D.published ? '' : ' Курс ще не опубліковано, зроби це на сторінці <a href="#kurs">«Курс»</a>.'}</p>`}</div><details class="box mt"><summary>Що робили в адмінці</summary><table class="stack"><thead><tr><th>Коли</th><th>Хто</th><th>Що</th></tr></thead><tbody>${D.log.map((l) => `<tr><td data-l="Коли">${date(l.at)}</td><td data-l="Хто">${E(l.who)}</td><td data-l="Що">${E(l.what)}</td></tr>`).join('')}</tbody></table></details>`;
     },
 
     work(p) {
-      return `<a class="link" href="#uchasnyky">До учасників</a><div class="gap"><h1>${E(p.name || p.email)}</h1><p class="mute">${E([p.role, p.group, p.email].filter(Boolean).join(', '))}</p><p>${STATES[p.state]}. Пройдено модулів: ${p.passed} з ${D.total}.${p.seen ? ` Востаннє тут: ${date(p.seen)}.` : ''}${p.consent ? ` Згоду на обробку даних дано: ${date(p.consent)}.` : ''}</p>
+      return `<a class="link" href="#uchasnyky">До учасників</a><div class="gap"><h1>${E(p.name || p.email)}</h1><p class="mute">${E([p.role, p.group, p.email].filter(Boolean).join(', '))}</p><p>${STATES[p.state]}. Пройдено модулів: ${p.passed} з ${D.total}.${p.seen ? ` Востаннє тут: ${date(p.seen)}.` : ''}${p.consent ? ` Згоду на обробку даних дано: ${date(p.consent)}.` : ''}${p.others.length ? ` Інші курси: ${E(p.others.join(', '))}.` : ''}</p>
         ${p.work ? `<h2>Фінальна робота</h2><div class="work">${E(p.work)}</div>${p.marks ? `<div><h3>Що побачив ШІ</h3>${marks(p.marks)}</div>` : p.state === 'review' ? '<p>ШІ цю роботу не прочитав, тому вона одразу прийшла до людини.</p>' : ''}` : ''}
         ${p.state === 'review' ? `<form data-form="back" data-id="${p.id}" class="gap"><label class="f">Коментар, якщо повертаєш<textarea name="note" id="note" maxlength="2000" style="min-height:100px"></textarea></label><div class="row"><button type="button" class="btn" data-act="pass" data-id="${p.id}">Зарахувати й видати сертифікат</button><button class="btn o">Повернути з коментарем</button></div></form>` : ''}
         ${p.name ? `<details class="box"><summary>Виправити ім'я</summary><form data-form="rename" data-id="${p.id}" class="gap gate"><label class="f">Ім'я та прізвище<input name="name" required maxlength="80" value="${E(p.name)}"></label><button class="btn">Зберегти</button></form></details>` : ''}
-        <details class="box"><summary>Видалити дані людини</summary><p>Зникнуть пошта, результати тестів і робота, і повернути їх не вийде. Якщо сертифікат уже видано, запис про нього лишиться в реєстрі.</p><form data-form="remove" data-id="${p.id}" class="gap mt"><label class="opt"><input type="checkbox" required><span>Так, видалити назавжди</span></label><div><button class="btn">Видалити</button></div></form></details></div>`;
+        <details class="box"><summary>Видалити дані людини</summary><p>Зникнуть пошта, результати тестів і роботи з усіх курсів, і повернути їх не вийде. Якщо сертифікат уже видано, запис про нього лишиться в реєстрі.</p><form data-form="remove" data-id="${p.id}" class="gap mt"><label class="opt"><input type="checkbox" required><span>Так, видалити назавжди</span></label><div><button class="btn">Видалити</button></div></form></details></div>`;
     },
 
     uchasnyky: () => `<h1>Учасники</h1><form data-form="add" class="gap mt narrow"><label class="f">Додати за поштою<textarea name="emails" required style="min-height:90px" placeholder="Одна адреса або цілий список"></textarea></label><div class="row"><button class="btn">Надіслати запрошення</button>${D.settings.codeOn ? `<span class="small mute">Або дай код курсу: <b>${E(D.settings.code)}</b></span>` : ''}</div></form><label class="f mt narrow">Знайти<input id="query" type="search" placeholder="Ім'я, пошта або громада" value="${E(query)}"></label><div id="people" class="mt">${people()}</div>`,
@@ -79,10 +83,10 @@
 
     kurs() {
       const s = D.settings;
-      return `<h1>Курс</h1><div class="two mt" style="align-items:start"><form data-form="settings" class="gap"><h2>Код курсу</h2><p>Код спільний для всіх, і кожен, хто його має, може зайти на курс. Якщо змінити код, старий перестане діяти.</p><label class="f">Код<input name="code" required minlength="5" maxlength="24" value="${E(s.code)}" placeholder="Наприклад, PRAVO27"></label><label class="f">Скільки місць на курсі<input name="limit" type="number" min="1" max="5000" required value="${s.limit}"></label><label class="opt"><input type="checkbox" name="codeOn" ${s.codeOn ? 'checked' : ''}><span>Код діє</span></label><div><button class="btn">Зберегти код</button></div></form>
+      return `<h1>Курс</h1><details class="box mt"><summary>Створити ще один курс</summary><form data-form="create" class="gap narrow"><p>Новий курс матиме свій код, своїх учасників, модулі й сертифікати. Люди побачать його тільки тоді, коли ти його опублікуєш і даси їм код або запрошення.</p><label class="f">Назва курсу<input name="title" required maxlength="120"></label><div><button class="btn">Створити</button></div></form></details><div class="two mt" style="align-items:start"><form data-form="settings" class="gap"><h2>Код курсу</h2><p>Код спільний для всіх, і кожен, хто його має, може зайти на курс. Якщо змінити код, старий перестане діяти.</p><label class="f">Код<input name="code" required minlength="5" maxlength="24" value="${E(s.code)}" placeholder="Наприклад, PRAVO27"></label><label class="f">Скільки місць на курсі<input name="limit" type="number" min="1" max="5000" required value="${s.limit}"></label><label class="opt"><input type="checkbox" name="codeOn" ${s.codeOn ? 'checked' : ''}><span>Код діє</span></label><div><button class="btn">Зберегти код</button></div></form>
         <div class="gap"><h2>Публікація</h2><p>Учасники бачать опубліковану версію. Поки ти щось дописуєш, для них нічого не міняється.</p><p><b>${D.published ? `Версія ${D.published.version}, ${date(D.published.at)}` : 'Курс ще не опубліковано'}</b>${D.published && D.changed ? '<br>У чернетці є зміни, яких учасники ще не бачать.' : ''}</p><p id="dirty" class="no" ${dirty ? '' : 'hidden'}>Є незбережені зміни.</p><div class="row"><button class="btn" data-act="save">Зберегти чернетку</button><button class="btn o" data-act="publish">Опублікувати</button></div><div class="row"><button class="link" data-act="export">Завантажити курс файлом</button><button class="link" data-act="pick">Відкрити курс із файлу</button><input id="file" type="file" accept=".json,application/json" hidden></div></div></div>
         <h2 class="mt">Зміст</h2><div class="mt">
-        <details class="box"><summary>Про курс і сертифікат</summary><div class="gap">${field('Назва', 'title', C.title)}${field('Обсяг', 'hours', C.hours, 'placeholder="Наприклад, 6 годин (0,2 кредиту ЄКТС)"')}${area('Текст у сертифікаті', 'certText', C.certText, '', 90)}${field('Підпис у сертифікаті', 'signer', C.signer, 'placeholder="Посада, ім\'я та прізвище"')}<div class="two">${field('Прохідний бал, %', 'pass', C.pass, 'type="number" min="1" max="100"')}${field('Спроб на тест', 'tries', C.tries, 'type="number" min="1" max="20"')}</div></div></details>
+        <details class="box"><summary>Про курс і сертифікат</summary><div class="gap">${field('Назва', 'title', C.title)}${field('Обсяг', 'hours', C.hours, 'placeholder="Наприклад, 6 годин (0,2 кредиту ЄКТС)"')}${area('Текст у сертифікаті', 'certText', C.certText, '', 90)}${field('Підпис у сертифікаті', 'signer', C.signer, 'placeholder="Ім\'я та прізвище, посада"')}<label class="opt"><input type="checkbox" data-c="fund" ${C.fund ? 'checked' : ''}><span>Курс фінансує Європейський Союз через Центр громадянських свобод. Тоді на сертифікаті стоять їхні логотипи й пояснення про кошти</span></label><div class="two">${field('Прохідний бал, %', 'pass', C.pass, 'type="number" min="1" max="100"')}${field('Спроб на тест', 'tries', C.tries, 'type="number" min="1" max="20"')}</div></div></details>
         ${C.modules.map((m, i) => `<details class="box" data-key="m${i}"><summary>Модуль ${i + 1}. ${E(m.title)}${m.ready ? '' : ' (незабаром)'}</summary><div class="gap">${field('Назва', `modules.${i}.title`, m.title)}${field('Про що він, одним реченням', `modules.${i}.about`, m.about)}<label class="opt"><input type="checkbox" data-c="modules.${i}.ready" ${m.ready ? 'checked' : ''}><span>Модуль готовий. Без цієї позначки учасники бачитимуть «Незабаром»</span></label>
           ${m.lessons.map((l, k) => `<details class="sub" data-key="m${i}l${k}"><summary class="link">Урок ${k + 1}. ${E(l.title)}</summary><div class="gap">${field('Назва', `modules.${i}.lessons.${k}.title`, l.title)}${field('Посилання на відео з YouTube', `modules.${i}.lessons.${k}.video`, l.video, 'type="url"', 'Поки поле порожнє, учасники бачитимуть, що відео ще готується')}${area('Текст уроку', `modules.${i}.lessons.${k}.text`, l.text, 'Порожній рядок починає новий абзац. «## » на початку рядка робить заголовок, «- » робить список, **зірочки** виділяють жирним', 320)}${area('Картка для дорослих', `modules.${i}.lessons.${k}.adult`, l.adult, 'Підлітки цього тексту не бачать', 160)}${area('Перевір себе', `modules.${i}.lessons.${k}.self`, toText(l.self), 'Запитання з нового рядка, «+ » правильна відповідь, «- » решта, «= » пояснення. Між запитаннями лиши порожній рядок', 160)}<div><button class="link" data-act="cut" data-v="modules.${i}.lessons.${k}">Прибрати урок</button></div></div></details>`).join('')}
           <div><button class="btn o" data-act="lesson" data-v="${i}">Додати урок</button></div>${area('Тест модуля', `modules.${i}.test`, toText(m.test), 'Так само: запитання, «+ » правильна відповідь, «- » решта', 320)}<div><button class="link" data-act="cut" data-v="modules.${i}">Прибрати модуль</button></div></div></details>`).join('')}
@@ -113,7 +117,8 @@
     const page = NAV.some(([k]) => k === kind) ? kind : 'spravy';
     $('head').innerHTML = D.ok ? `<nav aria-label="Адмінка">${NAV.map(([k, t]) => `<a href="#${k}" ${!person && page === k ? 'aria-current="page"' : ''}>${t}${k === 'spravy' && tasks() ? `<span class="n">${tasks()}</span>` : ''}</a>`).join('')}<button data-act="logout">Вийти</button></nav>` : '';
     const open = [...document.querySelectorAll('details[data-key][open]')].map((d) => d.dataset.key);
-    $('main').innerHTML = !D.ok ? V.gate() : person ? V.work(person) : V[page]();
+    const pick = D.ok && D.courses.length > 1 ? `<label class="f pick">Курс<select id="course">${D.courses.map((c) => `<option value="${c.id}" ${c.id === D.id ? 'selected' : ''}>${E(c.title)}${c.tasks ? `, справ: ${c.tasks}` : ''}</option>`).join('')}</select></label>` : '';
+    $('main').innerHTML = !D.ok ? V.gate() : pick + (person ? V.work(person) : V[page]());
     if (top) { scrollTo(0, 0); $('main').focus({ preventScroll: true }); } else document.querySelectorAll('details[data-key]').forEach((d) => { d.open = open.includes(d.dataset.key); });
   }
 
@@ -129,7 +134,7 @@
       else o[k] = el.value;
     });
   }
-  async function save() { collect(); const d = await api('draft', { course: C }); dirty = false; take(d); }
+  async function save() { collect(); const d = await api('draft', { content: C }); dirty = false; take(d); }
   function download(name, text, type) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -143,6 +148,7 @@
     async verify(f) { const d = await api('verify', { ...creds, code: f.get('code') }); creds = null; step = 'login'; take(d); draw(); },
     async add(f) { take(await api('add', { emails: f.get('emails') })); draw(false); },
     async settings(f) { if (dirty) collect(); take(await api('settings', { code: f.get('code'), limit: Number(f.get('limit')), codeOn: f.has('codeOn') })); toast('Збережено'); draw(false); },
+    async create(f) { if (dirty && !leave()) return; dirty = false; take(await api('create', { title: f.get('title') })); tryout = null; draw(); },
     async back(f, id) { const note = f.get('note').trim(); if (!note) { $('note').focus(); throw new Error('Напиши, що доопрацювати'); } take(await api('back', { id, note })); location.hash = '#spravy'; },
     async rename(f, id) { take(await api('rename', { id, name: f.get('name') })); draw(); },
     async remove(f, id) { take(await api('remove', { id })); location.hash = '#uchasnyky'; },
@@ -154,7 +160,15 @@
       try { tryout = { work, teen, marks: (await api('tryai', { work, teen })).marks }; $('tryout').innerHTML = marks(tryout.marks); } catch (e) { $('tryout').textContent = ''; throw e; }
     },
   };
+  // Інший курс: незбережена чернетка питає, чи справді йти
+  async function change(id) {
+    if (dirty && !leave()) { if ($('course')) $('course').value = D.id; return; }
+    dirty = false; tryout = null; query = '';
+    take(await api('me', { course: id }));
+    if (location.hash.startsWith('#robota')) location.hash = '#uchasnyky'; else draw();
+  }
   const acts = {
+    async switch(b) { await change(b.dataset.v); },
     reset() { step = 'reset'; draw(); },
     relogin() { step = 'login'; creds = creds && { email: creds.email }; draw(); },
     async logout() { if (dirty && !leave()) return; dirty = false; D = await api('logout'); step = 'login'; draw(); },
@@ -170,12 +184,12 @@
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно прибрати? Натисни ще раз'; return; }
       collect(); const [list, i] = reach(b.dataset.v); list.splice(Number(i), 1); draw(false); mark();
     },
-    export() { collect(); download('kurs.json', JSON.stringify(C, null, 2), 'application/json'); },
+    export() { collect(); download(`kurs-${D.id}.json`, JSON.stringify(C, null, 2), 'application/json'); },
     pick() { $('file').click(); },
     csv() {
       const cell = (v) => { const t = String(v ?? ''); return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
       const rows = [['№', 'Роль', 'Громада', 'Пройдено модулів', 'Стан', 'Сертифікат'], ...D.people.map((p, i) => [i + 1, p.role, p.group, `${p.passed} з ${D.total}`, STATES[p.state], D.certs.find((c) => c.person === p.id)?.no || ''])];
-      download('zvit-kurs.csv', `\ufeff${rows.map((r) => r.map(cell).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
+      download(`zvit-kurs-${D.id}.csv`, `\ufeff${rows.map((r) => r.map(cell).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
     },
   };
   let leaving = 0;
@@ -199,11 +213,12 @@
   });
   document.addEventListener('change', (e) => {
     if (e.target.dataset.group !== undefined && e.target.value.trim()) run(e.target, async () => { take(await api('group', { from: e.target.dataset.group, to: e.target.value })); draw(false); });
+    if (e.target.id === 'course') run(null, () => change(e.target.value));
     if (e.target.id === 'file' && e.target.files[0]) run(null, async () => {
       let c;
       try { c = JSON.parse(await e.target.files[0].text()); } catch (err) { throw new Error('Це не файл курсу'); }
       if (!c || !Array.isArray(c.modules)) throw new Error('Це не файл курсу');
-      const d = await api('draft', { course: c });
+      const d = await api('draft', { content: c });
       dirty = false; take(d); draw(false); toast('Курс відкрито й збережено як чернетку. Переглянь його й натисни «Опублікувати»');
     });
   });

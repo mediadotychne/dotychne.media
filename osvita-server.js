@@ -30,8 +30,10 @@ const ADMINS = [
 
 const EMPTY_COURSE = {
   title: 'Право знати', hours: '', about: '', pass: 60, tries: 2, minAge: 14, signer: '',
-  certText: '', taskAdult: '', taskTeen: '', rubAdult: [], rubTeen: [], modules: [],
+  certText: '', taskAdult: '', taskTeen: '', rubAdult: [], rubTeen: [], modules: [], fund: false,
 };
+// Перший курс живе під старими ключами в kv, решта під ключами з номером курсу
+const FIRST = 'pravo';
 
 // ── Вхід із воркера ──
 export async function osvitaRequest(request, env, path) {
@@ -60,7 +62,7 @@ export async function osvitaRequest(request, env, path) {
 
 export async function certPage(env, path) {
   const m = path.match(/^\/cert\/(\d{4})-(\d{5})-([a-z0-9]{8})$/);
-  const c = m ? await stub(env).publicCert(`МД-${m[1]}-ПЗ-${m[2]}`, m[3]) : null;
+  const c = m ? await stub(env).publicCert(m[1], m[2], m[3]) : null;
   const rows = c && [['Номер', c.no], ['Кому видано', c.name], ['Курс', c.course], ...(c.hours ? [['Обсяг', c.hours]] : []), ['Дата видачі', c.date]];
   const html = `<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>Перевірка сертифіката · Медіа Дотичне</title>
 <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/osvita.css"><script src="/osvita-theme.js"></script></head><body>
@@ -125,7 +127,19 @@ export class Osvita extends DurableObject {
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, email TEXT NOT NULL, exp INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS log (at INTEGER NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS enroll (person INTEGER NOT NULL, course TEXT NOT NULL, state TEXT NOT NULL, work TEXT NOT NULL DEFAULT '', marks TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (person, course));
     `);
+    // Версія 2: курсів може бути кілька. Стан навчання переїжджає з people в enroll, а в people лишаються дані про людину
+    if (this.get('schema', 1) < 2) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec('INSERT OR IGNORE INTO enroll SELECT id, ?, state, work, marks, note, created FROM people', FIRST);
+        this.sql.exec("UPDATE people SET state='', work='', marks='', note=''");
+        this.sql.exec(`ALTER TABLE certs ADD COLUMN course_id TEXT NOT NULL DEFAULT '${FIRST}'`);
+        this.sql.exec('ALTER TABLE certs ADD COLUMN fund INTEGER NOT NULL DEFAULT 1');
+        this.set('schema', 2);
+      });
+    }
   }
 
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
@@ -144,8 +158,14 @@ export class Osvita extends DurableObject {
     return true;
   }
 
-  settings() { return { code: '', codeOn: false, limit: 150, ...this.get('settings', {}) }; }
-  course() { return this.get('published', null); }
+  // ── Курси ──
+  ids() { return this.get('courses', [FIRST]); }
+  key(k, id) { return id === FIRST ? k : `${k}:${id}`; }
+  load(k, id) { const c = this.get(this.key(k, id), null); return c && { ...c, fund: c.fund ?? id === FIRST }; }
+  settings(id) { return { code: '', codeOn: false, limit: 150, ...this.get(this.key('settings', id), {}) }; }
+  course(id) { return this.load('published', id); }
+  title(id) { return (this.course(id) || this.load('draft', id) || {}).title || 'Курс без назви'; }
+  enrolled(person, id) { return this.one('SELECT * FROM enroll WHERE person=? AND course=?', person, id); }
 
   async call({ admin, action, body, token, ip }) {
     try {
@@ -154,7 +174,8 @@ export class Osvita extends DurableObject {
       const session = token ? this.one('SELECT * FROM sessions WHERE hash=? AND kind=? AND exp>?', await sha(token), admin ? 'admin' : 'learner', Date.now()) : null;
       if (admin) {
         if (!session && !['me', 'login', 'verify'].includes(action)) throw new Oops('Увійди ще раз', 401);
-        return await table[action].call(this, body, { who: session ? session.email : '', ip, token });
+        const id = this.ids().includes(body.course) ? body.course : this.ids()[0];
+        return await table[action].call(this, body, { who: session ? session.email : '', ip, token, id });
       }
       const email = session ? session.email : '';
       if (!email && !['me', 'login', 'verify'].includes(action)) throw new Oops('Увійди ще раз', 401);
@@ -164,7 +185,10 @@ export class Osvita extends DurableObject {
         if (!person) throw new Oops('Спершу введи код курсу', 403);
         if (action !== 'profile' && !person.consent_at) throw new Oops('Спершу заповни дані про себе', 403);
       }
-      return await table[action].call(this, body, { email, person, ip, token });
+      const id = str(body.course, 20);
+      const en = person && this.enrolled(person.id, id);
+      if (['test', 'more', 'final', 'human'].includes(action) && !en) throw new Oops('Цього курсу немає у твоєму кабінеті', 403);
+      return await table[action].call(this, body, { email, person, ip, token, id, en });
     } catch (err) {
       if (err instanceof Oops) return { data: { error: err.message }, status: err.status };
       console.error('Osvita:', action, err && err.stack);
@@ -242,34 +266,48 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
     });
   }
 
-  view(email, person) {
-    const course = this.course();
+  // Кабінет: усі курси й сертифікати людини. Повний зміст іде лише для курсу id
+  view(email, person, id) {
     if (!email) return { auth: false };
-    if (!person) return { auth: true, email, joined: false };
-    const p = { email, name: person.name, role: person.role, state: person.state, work: person.work, note: person.note, marks: person.marks ? JSON.parse(person.marks) : null };
-    if (!person.consent_at || !course) return { auth: true, joined: true, ready: !!person.consent_at, person: p, minAge: course ? course.minAge : 14 };
+    const list = person ? this.all('SELECT * FROM enroll WHERE person=? ORDER BY at DESC', person.id) : [];
+    if (!list.length) return { auth: true, email, joined: false };
+    const base = { auth: true, email, joined: true, ready: !!person.consent_at, person: { email, name: person.name, role: person.role, group: person.grp } };
+    if (!person.consent_at) return { ...base, minAge: Math.max(...list.map((e) => this.course(e.course)?.minAge || 14)) };
+    // Запрошення стає навчанням, коли людина вперше відкриває курс
+    if (list.some((e) => e.course === id && e.state === 'inv') && this.course(id)) {
+      this.sql.exec("UPDATE enroll SET state='go' WHERE person=? AND course=?", person.id, id);
+      list.find((e) => e.course === id).state = 'go';
+    }
+    base.courses = list.map((e) => {
+      const c = this.course(e.course);
+      const pr = c ? this.progress(person, c) : [];
+      return { id: e.course, title: this.title(e.course), about: c ? c.about : '', open: !!c, state: e.state, total: pr.length, done: pr.filter((m) => m.passed).length, begun: pr.some((m) => m.passed || m.best) };
+    });
+    base.certs = this.all('SELECT * FROM certs WHERE person=? ORDER BY at DESC, no DESC', person.id).map((c) => ({
+      id: c.course_id, no: c.no, name: c.name, course: c.course, hours: c.hours, text: c.text, signer: c.signer, fund: !!c.fund, date: kyiv(c.at), status: c.status, url: certUrl(c),
+    }));
+    const en = list.find((e) => e.course === id);
+    const course = en && this.course(id);
+    if (!course) return base;
     const pr = this.progress(person, course);
     const teen = person.role === TEEN;
-    const cert = this.one('SELECT * FROM certs WHERE person=? ORDER BY at DESC', person.id);
-    return {
-      auth: true, joined: true, ready: true, person: p,
-      course: {
-        title: course.title, about: course.about, pass: course.pass, task: teen ? course.taskTeen : course.taskAdult,
-        modules: course.modules.map((m, i) => ({
-          title: m.title, about: m.about, ready: m.ready, ...pr[i],
-          // Тексти закритих модулів і правильні відповіді до тестів у браузер не йдуть
-          lessons: pr[i].open || pr[i].passed ? m.lessons.map((l) => ({ title: l.title, video: l.video, text: l.text, adult: teen ? '' : l.adult, self: l.self })) : [],
-          test: pr[i].open || pr[i].passed ? m.test.map((q) => ({ q: q.q, o: q.o })) : [],
-        })),
-      },
-      cert: cert && { no: cert.no, name: cert.name, course: cert.course, hours: cert.hours, text: cert.text, signer: cert.signer, date: kyiv(cert.at), status: cert.status, url: certUrl(cert) },
+    Object.assign(base.person, { state: en.state, work: en.work, note: en.note, marks: en.marks ? JSON.parse(en.marks) : null });
+    base.course = {
+      id, title: course.title, about: course.about, pass: course.pass, task: teen ? course.taskTeen : course.taskAdult,
+      modules: course.modules.map((m, i) => ({
+        title: m.title, about: m.about, ready: m.ready, ...pr[i],
+        // Тексти закритих модулів і правильні відповіді до тестів у браузер не йдуть
+        lessons: pr[i].open || pr[i].passed ? m.lessons.map((l) => ({ title: l.title, video: l.video, text: l.text, adult: teen ? '' : l.adult, self: l.self })) : [],
+        test: pr[i].open || pr[i].passed ? m.test.map((q) => ({ q: q.q, o: q.o })) : [],
+      })),
     };
+    return base;
   }
 
-  fresh(id, email) { return { data: this.view(email, this.one('SELECT * FROM people WHERE id=?', id)) }; }
+  fresh(person, email, id) { return { data: this.view(email, this.one('SELECT * FROM people WHERE id=?', person), id) }; }
 
   learnerActions = {
-    me(body, { email, person }) { return { data: this.view(email, person) }; },
+    me(body, { email, person, id }) { return { data: this.view(email, person, id) }; },
 
     async login(body, { ip }) {
       const email = mail(body.email);
@@ -279,11 +317,11 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
       return { data: { ok: true } };
     },
 
-    async verify(body) {
+    async verify(body, { id }) {
       const email = mail(body.email);
       if (!email) throw new Oops('Перевір, чи правильно написано пошту');
       const token = await this.checkCode('learner', email, body.code);
-      return { data: this.view(email, this.one('SELECT * FROM people WHERE email=?', email)), cookie: token };
+      return { data: this.view(email, this.one('SELECT * FROM people WHERE email=?', email), id), cookie: token };
     },
 
     async logout(body, { token }) {
@@ -291,15 +329,23 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
       return { data: { auth: false }, cookie: '' };
     },
 
+    // Код відкриває курс. Людина, яка вже вчиться в нас, додає так собі ще один
     join(body, { email, person }) {
-      if (person) return { data: this.view(email, person) };
-      const s = this.settings();
       if (!this.allow(`join:${email}`, 10, HOUR)) throw new Oops('Забагато спроб. Повертайся за годину.', 429);
-      if (!s.code || line(body.code, 40).toUpperCase() !== s.code) throw new Oops('Такого коду немає. Перевір, чи все написано без помилок.');
-      if (!s.codeOn) throw new Oops('Цей код уже не діє. Напиши нам, і ми надішлемо запрошення на пошту.');
-      if (this.one("SELECT COUNT(*) n FROM people WHERE state<>'inv'").n >= s.limit) throw new Oops('Усі місця на курсі вже зайняті. Напиши нам, якщо дуже хочеш долучитися.');
-      this.sql.exec("INSERT INTO people (email, state, created, seen) VALUES (?, 'new', ?, ?)", email, Date.now(), Date.now());
-      return { data: this.view(email, this.one('SELECT * FROM people WHERE email=?', email)) };
+      const code = line(body.code, 40).toUpperCase();
+      const id = code && this.ids().find((x) => this.settings(x).code === code);
+      if (!id) throw new Oops('Такого коду немає. Перевір, чи все написано без помилок.');
+      const s = this.settings(id);
+      const en = person && this.enrolled(person.id, id);
+      if (!en) {
+        if (!s.codeOn) throw new Oops('Цей код уже не діє. Напиши нам, і ми надішлемо запрошення на пошту.');
+        if (this.one("SELECT COUNT(*) n FROM enroll WHERE course=? AND state<>'inv'", id).n >= s.limit) throw new Oops('Усі місця на курсі вже зайняті. Напиши нам, якщо дуже хочеш долучитися.');
+        this.sql.exec('INSERT OR IGNORE INTO people (email, state, created, seen) VALUES (?, \'\', ?, ?)', email, Date.now(), Date.now());
+        const p = this.one('SELECT * FROM people WHERE email=?', email);
+        this.sql.exec('INSERT INTO enroll (person, course, state, at) VALUES (?,?,?,?)', p.id, id, p.consent_at ? 'go' : 'new', Date.now());
+      }
+      const data = this.view(email, this.one('SELECT * FROM people WHERE email=?', email), id);
+      return { data: { ...data, added: id } };
     },
 
     profile(body, { email, person }) {
@@ -314,12 +360,13 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
       if (body.age !== true) throw new Oops('Курс відкритий для людей від 14 років');
       if (body.consent !== true) throw new Oops('Без згоди на обробку даних ми не можемо відкрити курс');
       const same = this.all("SELECT DISTINCT grp FROM people WHERE grp<>''").find((r) => r.grp.toLowerCase() === grp.toLowerCase());
-      this.sql.exec("UPDATE people SET name=?, role=?, role_text=?, grp=?, state='go', consent_at=?, policy=? WHERE id=?", name, role, roleText, same ? same.grp : grp, Date.now(), POLICY_VERSION, person.id);
-      return this.fresh(person.id, email);
+      this.sql.exec("UPDATE people SET name=?, role=?, role_text=?, grp=?, consent_at=?, policy=? WHERE id=?", name, role, roleText, same ? same.grp : grp, Date.now(), POLICY_VERSION, person.id);
+      this.sql.exec("UPDATE enroll SET state='go' WHERE person=? AND state='new'", person.id);
+      return this.fresh(person.id, email, '');
     },
 
-    test(body, { email, person }) {
-      const course = this.course();
+    test(body, { email, person, id }) {
+      const course = this.course(id);
       const i = Number(body.module);
       const m = course && course.modules[i];
       if (!m) throw new Oops('Такого модуля немає', 404);
@@ -332,24 +379,24 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
       const score = m.test.filter((q, k) => q.a === ans[k]).length;
       const passed = score * 100 >= course.pass * m.test.length ? 1 : 0;
       this.sql.exec('INSERT INTO tests (person, module, used, best, passed) VALUES (?,?,1,?,?) ON CONFLICT(person, module) DO UPDATE SET used=used+1, best=MAX(best, excluded.best), passed=excluded.passed', person.id, m.id, score, passed);
-      const out = this.fresh(person.id, email);
+      const out = this.fresh(person.id, email, id);
       out.data.result = { score, total: m.test.length, passed: !!passed };
       return out;
     },
 
-    more(body, { email, person }) {
-      const course = this.course();
+    more(body, { email, person, id }) {
+      const course = this.course(id);
       const m = course && course.modules[Number(body.module)];
       if (!m) throw new Oops('Такого модуля немає', 404);
       this.sql.exec('UPDATE tests SET ask=1 WHERE person=? AND module=? AND passed=0', person.id, m.id);
-      return this.fresh(person.id, email);
+      return this.fresh(person.id, email, id);
     },
 
-    async final(body, { email, person }) {
-      const course = this.course();
+    async final(body, { email, person, id, en }) {
+      const course = this.course(id);
       if (!course || !course.modules.length || this.progress(person, course).some((m) => !m.passed)) throw new Oops('Фінальна робота відкриється після всіх модулів', 403);
-      if (person.state === 'cert') throw new Oops('Роботу вже зараховано');
-      if (person.state === 'review') throw new Oops('Роботу зараз читає людина');
+      if (en.state === 'cert') throw new Oops('Роботу вже зараховано');
+      if (en.state === 'review') throw new Oops('Роботу зараз читає людина');
       const work = str(body.work, 8000);
       if (work.length < 40) throw new Oops('Напиши трохи докладніше, хоча б кілька речень');
       if (this.busy.has(person.id)) throw new Oops('Попередня перевірка ще триває', 409);
@@ -358,27 +405,27 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
       try {
         let marks = null;
         try { marks = await this.review(work, person, course); } catch (err) { console.error('AI:', err && err.message); }
-        const now = this.one('SELECT state FROM people WHERE id=?', person.id);
-        if (!now || now.state === 'cert' || now.state === 'review') return this.fresh(person.id, email);
+        const now = this.enrolled(person.id, id);
+        if (!now || now.state === 'cert' || now.state === 'review') return this.fresh(person.id, email, id);
         if (!marks) {
           // ШІ не відповів: робота не губиться, її прочитає людина
-          this.sql.exec("UPDATE people SET work=?, marks='', note='', state='review' WHERE id=?", work, person.id);
+          this.sql.exec("UPDATE enroll SET work=?, marks='', note='', state='review' WHERE person=? AND course=?", work, person.id, id);
         } else if (marks.every((x) => x[1])) {
-          this.sql.exec("UPDATE people SET work=?, marks=?, note='' WHERE id=?", work, JSON.stringify(marks), person.id);
-          this.credit(person.id, 'ШІ');
+          this.sql.exec("UPDATE enroll SET work=?, marks=?, note='' WHERE person=? AND course=?", work, JSON.stringify(marks), person.id, id);
+          this.credit(person.id, id, 'ШІ');
         } else {
-          this.sql.exec("UPDATE people SET work=?, marks=?, note='', state='back' WHERE id=?", work, JSON.stringify(marks), person.id);
+          this.sql.exec("UPDATE enroll SET work=?, marks=?, note='', state='back' WHERE person=? AND course=?", work, JSON.stringify(marks), person.id, id);
         }
       } finally { this.busy.delete(person.id); }
-      return this.fresh(person.id, email);
+      return this.fresh(person.id, email, id);
     },
 
-    human(body, { email, person }) {
-      if (person.state !== 'back') throw new Oops('Спершу надішли роботу на перевірку');
+    human(body, { email, person, id, en }) {
+      if (en.state !== 'back') throw new Oops('Спершу надішли роботу на перевірку');
       const work = str(body.work, 8000);
       if (work.length < 40) throw new Oops('Напиши трохи докладніше, хоча б кілька речень');
-      this.sql.exec("UPDATE people SET work=?, state='review' WHERE id=?", work, person.id);
-      return this.fresh(person.id, email);
+      this.sql.exec("UPDATE enroll SET work=?, state='review' WHERE person=? AND course=?", work, person.id, id);
+      return this.fresh(person.id, email, id);
     },
   };
 
@@ -406,21 +453,23 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
     throw new Error('жодна модель не дала відповіді');
   }
 
-  credit(id, by) {
-    const p = this.one('SELECT * FROM people WHERE id=?', id);
-    const course = this.course();
+  credit(person, id, by) {
+    const p = this.one('SELECT * FROM people WHERE id=?', person);
+    const course = this.course(id);
     const year = kyivYear(Date.now());
     const seq = this.get(`seq:${year}`, 0) + 1;
     this.set(`seq:${year}`, seq);
-    const no = `МД-${year}-ПЗ-${String(seq).padStart(5, '0')}`;
-    this.sql.exec('INSERT INTO certs (no, secret, person, name, course, hours, text, signer, at, by) VALUES (?,?,?,?,?,?,?,?,?,?)', no, randomFrom('abcdefghjkmnpqrstuvwxyz23456789', 8), id, p.name, course.title, course.hours, course.certText, course.signer, Date.now(), by);
-    this.sql.exec("UPDATE people SET state='cert', note='' WHERE id=?", id);
-    this.ctx.waitUntil(this.send(p.email, 'Твій сертифікат готовий', [`Вітаємо, ${esc(p.name.split(' ')[0])}! Фінальну роботу зараховано, і курс «${esc(course.title)}» пройдено.`, 'Сертифікат уже чекає на тебе на сторінці курсу, звідти його можна зберегти у PDF або роздрукувати.'], 'Відкрити сертифікат').catch((e) => console.error('Cert mail:', e.message)));
+    // Лічильник спільний для всіх курсів, а літери в номері беремо з назви: «Право знати» дає ПЗ
+    const letters = (course.title.toUpperCase().match(/[A-ZА-ЯІЇЄҐ][A-ZА-ЯІЇЄҐ'’]*/g) || ['К']).slice(0, 3).map((w) => w[0]).join('');
+    const no = `МД-${year}-${letters}-${String(seq).padStart(5, '0')}`;
+    this.sql.exec('INSERT INTO certs (no, secret, person, name, course, hours, text, signer, at, by, course_id, fund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', no, randomFrom('abcdefghjkmnpqrstuvwxyz23456789', 8), p.id, p.name, course.title, course.hours, course.certText, course.signer, Date.now(), by, id, course.fund ? 1 : 0);
+    this.sql.exec("UPDATE enroll SET state='cert', note='' WHERE person=? AND course=?", p.id, id);
+    this.ctx.waitUntil(this.send(p.email, 'Твій сертифікат готовий', [`Вітаємо, ${esc(p.name.split(' ')[0])}! Фінальну роботу зараховано, і курс «${esc(course.title)}» пройдено.`, 'Сертифікат уже чекає на тебе в особистому кабінеті, звідти його можна зберегти у PDF або роздрукувати.'], 'Відкрити сертифікат').catch((e) => console.error('Cert mail:', e.message)));
     return no;
   }
 
-  async publicCert(no, secret) {
-    const c = this.one('SELECT * FROM certs WHERE no=? AND secret=?', no, secret);
+  async publicCert(year, seq, secret) {
+    const c = this.one("SELECT * FROM certs WHERE no LIKE 'МД-' || ? || '-%-' || ? AND secret=?", year, seq, secret);
     if (!c) return null;
     const [first, ...rest] = c.name.split(' ');
     const surname = rest.pop() || '';
@@ -433,45 +482,63 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
     this.sql.exec('DELETE FROM sessions WHERE exp<?', now);
     this.sql.exec('DELETE FROM otp WHERE exp<?', now);
     this.sql.exec('DELETE FROM limits WHERE until<?', now);
-    const course = this.course();
-    if (!course) return;
-    const idle = this.all("SELECT * FROM people WHERE state IN ('go','back') AND seen<? AND (reminded IS NULL OR reminded<seen) LIMIT 50", now - 7 * DAY)
-      // Не турбуємо тих, хто пройшов усе, що вже відкрито
-      .filter((p) => p.state === 'back' || this.progress(p, course).some((m) => m.open && !m.passed) || this.progress(p, course).every((m) => m.passed));
-    if (!idle.length) return;
-    await this.send(idle.map((p) => p.email), `Курс «${course.title}» чекає на тебе`, [`Минув тиждень, відколи ти востаннє заходив або заходила на курс «${esc(course.title)}». Усе збереглося, тож можна продовжити з того самого місця.`], 'Повернутися до курсу');
-    for (const p of idle) this.sql.exec('UPDATE people SET reminded=? WHERE id=?', now, p.id);
-    this.log('платформа', `Надіслано нагадувань: ${idle.length}`);
+    // Одна людина отримує щонайбільше один лист, навіть якщо вчиться на кількох курсах
+    const byCourse = {};
+    for (const p of this.all("SELECT * FROM people WHERE consent_at IS NOT NULL AND seen<? AND (reminded IS NULL OR reminded<seen) AND id IN (SELECT person FROM enroll WHERE state IN ('go','back')) LIMIT 50", now - 7 * DAY)) {
+      const en = this.all("SELECT * FROM enroll WHERE person=? AND state IN ('go','back') ORDER BY at DESC", p.id).find((e) => {
+        const course = this.course(e.course);
+        if (!course) return false;
+        const pr = this.progress(p, course);
+        // Не турбуємо тих, хто пройшов усе, що вже відкрито
+        return e.state === 'back' || pr.some((m) => m.open && !m.passed) || pr.every((m) => m.passed);
+      });
+      if (en) (byCourse[en.course] ||= []).push(p);
+    }
+    for (const [id, idle] of Object.entries(byCourse)) {
+      const title = this.title(id);
+      await this.send(idle.map((p) => p.email), `Курс «${title}» чекає на тебе`, [`Минув тиждень, відколи ти востаннє заходив або заходила на курс «${esc(title)}». Усе збереглося, тож можна продовжити з того самого місця.`], 'Повернутися до курсу');
+      for (const p of idle) this.sql.exec('UPDATE people SET reminded=? WHERE id=?', now, p.id);
+      this.log('платформа', `Надіслано нагадувань: ${idle.length}`);
+    }
   }
 
   // ── Адмінка ──
-  adminState() {
-    const course = this.course();
+  adminState(id) {
+    const course = this.course(id);
     const tests = this.all('SELECT * FROM tests');
-    const draft = this.get('draft', null) || course || EMPTY_COURSE;
+    const draft = this.load('draft', id) || course || EMPTY_COURSE;
+    const rows = this.all('SELECT p.*, e.state st, e.work w, e.marks mk, e.note nt FROM enroll e JOIN people p ON p.id=e.person WHERE e.course=? ORDER BY e.at, p.id', id);
+    const enrolls = this.all('SELECT person, course, state FROM enroll');
+    const asked = this.all('SELECT module FROM tests WHERE ask=1');
     return {
-      ok: true, roles: ROLES, settings: this.settings(), draft,
-      published: this.get('publishedInfo', null), changed: JSON.stringify(draft) !== JSON.stringify(course),
-      people: this.all('SELECT * FROM people ORDER BY id').map((p) => ({
-        id: p.id, email: p.email, name: p.name, role: p.role < 0 ? '' : p.role_text || ROLES[p.role], group: p.grp, state: p.state, work: p.work, note: p.note,
-        marks: p.marks ? JSON.parse(p.marks) : null, seen: p.seen, consent: p.consent_at,
+      ok: true, roles: ROLES, settings: this.settings(id), draft, id,
+      // Справи рахуємо для кожного курсу, щоб робота з іншого курсу не загубилася
+      courses: this.ids().map((x) => {
+        const own = (this.course(x)?.modules || []).map((m) => m.id);
+        return { id: x, title: this.title(x), tasks: enrolls.filter((e) => e.course === x && e.state === 'review').length + asked.filter((t) => own.includes(t.module)).length };
+      }),
+      published: this.get(this.key('publishedInfo', id), null), changed: JSON.stringify(draft) !== JSON.stringify(course),
+      people: rows.map((p) => ({
+        id: p.id, email: p.email, name: p.name, role: p.role < 0 ? '' : p.role_text || ROLES[p.role], group: p.grp, state: p.st, work: p.w, note: p.nt,
+        marks: p.mk ? JSON.parse(p.mk) : null, others: enrolls.filter((e) => e.person === p.id && e.course !== id).map((e) => this.title(e.course)), seen: p.seen, consent: p.consent_at,
         passed: course ? course.modules.filter((m) => tests.some((t) => t.person === p.id && t.module === m.id && t.passed)).length : 0,
         asks: course ? course.modules.map((m, i) => [i, m]).filter(([, m]) => tests.some((t) => t.person === p.id && t.module === m.id && t.ask)).map(([i, m]) => ({ module: m.id, n: i + 1 })) : [],
       })),
       total: course ? course.modules.length : 0,
-      certs: this.all('SELECT * FROM certs ORDER BY at DESC, no DESC').map((c) => ({ no: c.no, person: c.person, name: c.name, date: kyiv(c.at), by: c.by, status: c.status, url: certUrl(c) })),
+      certs: this.all('SELECT * FROM certs WHERE course_id=? ORDER BY at DESC, no DESC', id).map((c) => ({ no: c.no, person: c.person, name: c.name, date: kyiv(c.at), by: c.by, status: c.status, url: certUrl(c) })),
       log: this.all('SELECT * FROM log ORDER BY at DESC LIMIT 60'),
     };
   }
 
-  person(id) {
-    const p = this.one('SELECT * FROM people WHERE id=?', Number(id) || 0);
-    if (!p) throw new Oops('Цієї людини вже немає в списку', 404);
-    return p;
+  person(person, id) {
+    const p = this.one('SELECT * FROM people WHERE id=?', Number(person) || 0);
+    const en = p && this.enrolled(p.id, id);
+    if (!en) throw new Oops('Цієї людини вже немає в списку', 404);
+    return { ...p, state: en.state };
   }
 
   adminActions = {
-    me(body, { who }) { return { data: who ? this.adminState() : { ok: false } }; },
+    me(body, { who, id }) { return { data: who ? this.adminState(id) : { ok: false } }; },
 
     // Крок 1: пошта й пароль. Під час першого входу або коли пароль забуто, пароль стане новим після коду з листа
     async login(body, { ip }) {
@@ -486,7 +553,7 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
     },
 
     // Крок 2: код із листа
-    async verify(body) {
+    async verify(body, { id }) {
       const who = mail(body.email);
       const password = String(body.password ?? '').slice(0, 200);
       if (!ADMINS.includes(await sha(who))) throw new Oops('Пошта або пароль не підходять');
@@ -504,123 +571,142 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
         this.log(who, 'Задано новий пароль');
       }
       this.log(who, 'Вхід в адмінку');
-      return { data: this.adminState(), cookie: token };
+      return { data: this.adminState(id), cookie: token };
     },
 
-    async add(body, { who }) {
+    async add(body, { who, id }) {
       const list = [...new Set((String(body.emails || '').slice(0, 60000).match(/[^\s,;<>"()]+@[^\s,;<>"()]+/g) || []).map((e) => mail(e.replace(/\.+$/, ''))).filter(Boolean))];
       if (!list.length) throw new Oops('Не бачу жодної адреси');
-      const course = this.course();
+      const course = this.course(id);
       if (!course) throw new Oops('Спершу опублікуй курс, щоб людям було що відкрити');
-      const fresh = list.filter((e) => !this.one('SELECT id FROM people WHERE email=?', e));
+      const fresh = list.filter((e) => !this.one('SELECT p.id FROM people p JOIN enroll e ON e.person=p.id WHERE p.email=? AND e.course=?', e, id));
       if (fresh.length > 200) throw new Oops('За один раз можна додати до 200 людей');
       if (fresh.length) {
         await this.send(fresh, `Запрошуємо на курс «${course.title}»`, [`Вітаємо! Для тебе відкрито курс «${esc(course.title)}» від Медіа Дотичне.`, 'Щоб почати, відкрий сторінку курсу й введи цю саму пошту. Ми надішлемо на неї код для входу, пароль вигадувати не потрібно.'], 'Відкрити курс');
-        for (const e of fresh) this.sql.exec("INSERT OR IGNORE INTO people (email, state, created) VALUES (?, 'inv', ?)", e, Date.now());
+        for (const e of fresh) {
+          this.sql.exec("INSERT OR IGNORE INTO people (email, state, created) VALUES (?, '', ?)", e, Date.now());
+          this.sql.exec("INSERT OR IGNORE INTO enroll (person, course, state, at) SELECT id, ?, 'inv', ? FROM people WHERE email=?", id, Date.now(), e);
+        }
         this.log(who, `Запрошено людей: ${fresh.length}`);
       }
-      return { data: { ...this.adminState(), message: fresh.length ? `Запрошення надіслано, людей: ${fresh.length}` : 'Ці люди вже є на курсі' } };
+      return { data: { ...this.adminState(id), message: fresh.length ? `Запрошення надіслано, людей: ${fresh.length}` : 'Ці люди вже є на курсі' } };
     },
 
-    settings(body, { who }) {
+    settings(body, { who, id }) {
       const code = line(body.code, 24).toUpperCase();
       const limit = Math.round(Number(body.limit));
       if (!/^[A-ZА-ЯІЇЄҐ0-9-]{5,24}$/.test(code)) throw new Oops('Код має містити від 5 до 24 букв або цифр без пробілів');
       if (!(limit >= 1 && limit <= 5000)) throw new Oops('Кількість місць має бути від 1 до 5000');
-      this.set('settings', { code, codeOn: body.codeOn === true, limit });
+      const other = this.ids().find((x) => x !== id && this.settings(x).code === code);
+      if (other) throw new Oops(`Такий код уже має курс «${this.title(other)}». Вигадай інший.`);
+      this.set(this.key('settings', id), { code, codeOn: body.codeOn === true, limit });
       this.log(who, `Код курсу: ${code}, ${body.codeOn === true ? 'увімкнено' : 'вимкнено'}, місць: ${limit}`);
-      return { data: this.adminState() };
+      return { data: this.adminState(id) };
     },
 
-    draft(body, { who }) {
-      this.set('draft', cleanCourse(body.course));
+    draft(body, { who, id }) {
+      // Модулі різних курсів не можуть мати однаковий id, бо за ним рахуються тести
+      const taken = this.ids().filter((x) => x !== id).flatMap((x) => [this.course(x), this.load('draft', x)]).flatMap((c) => (c ? c.modules.map((m) => m.id) : []));
+      this.set(this.key('draft', id), cleanCourse(body.content, taken, id === FIRST));
       this.log(who, 'Збережено чернетку курсу');
-      return { data: this.adminState() };
+      return { data: this.adminState(id) };
     },
 
-    publish(body, { who }) {
-      const c = this.get('draft', null);
+    create(body, { who }) {
+      const title = line(body.title, 120);
+      if (!title) throw new Oops('Напиши назву курсу');
+      if (this.ids().length >= 50) throw new Oops('Курсів уже забагато');
+      const id = randomFrom('abcdefghjkmnpqrstuvwxyz', 6);
+      this.set('courses', [...this.ids(), id]);
+      this.set(this.key('draft', id), { ...EMPTY_COURSE, title });
+      this.log(who, `Створено курс «${title}»`);
+      return { data: { ...this.adminState(id), message: `Курс «${title}» створено. Додай модулі й опублікуй, коли все буде готово` } };
+    },
+
+    publish(body, { who, id }) {
+      const c = this.load('draft', id);
       if (!c) throw new Oops('Спершу збережи курс');
       const bad = problems(c);
       if (bad.length) throw new Oops(bad.join('\n'));
-      const info = { version: (this.get('publishedInfo', null)?.version || 0) + 1, at: Date.now() };
-      this.set('published', c);
-      this.set('publishedInfo', info);
+      const info = { version: (this.get(this.key('publishedInfo', id), null)?.version || 0) + 1, at: Date.now() };
+      this.set(this.key('published', id), c);
+      this.set(this.key('publishedInfo', id), info);
       this.log(who, `Опубліковано версію ${info.version}`);
-      return { data: this.adminState() };
+      return { data: this.adminState(id) };
     },
 
-    pass(body, { who }) {
-      const p = this.person(body.id);
+    pass(body, { who, id }) {
+      const p = this.person(body.id, id);
       if (p.state !== 'review') throw new Oops('Ця робота вже не чекає на перевірку');
-      const no = this.credit(p.id, 'людина');
+      const no = this.credit(p.id, id, 'людина');
       this.log(who, `Зараховано роботу, сертифікат ${no}`);
-      return { data: { ...this.adminState(), message: `Зараховано. Сертифікат ${no} готовий` } };
+      return { data: { ...this.adminState(id), message: `Зараховано. Сертифікат ${no} готовий` } };
     },
 
-    async back(body, { who }) {
-      const p = this.person(body.id);
+    async back(body, { who, id }) {
+      const p = this.person(body.id, id);
       const note = str(body.note, 2000);
       if (p.state !== 'review') throw new Oops('Ця робота вже не чекає на перевірку');
       if (!note) throw new Oops('Напиши, що доопрацювати');
-      this.sql.exec("UPDATE people SET state='back', note=? WHERE id=?", note, p.id);
+      this.sql.exec("UPDATE enroll SET state='back', note=? WHERE person=? AND course=?", note, p.id, id);
       this.log(who, `Повернуто роботу учаснику № ${p.id}`);
       let message = 'Роботу повернуто з коментарем';
-      try { await this.send(p.email, 'Є коментар до твоєї фінальної роботи', ['Ми прочитали твою фінальну роботу й написали, що варто доповнити:', esc(note).replace(/\n/g, '<br>'), 'Допиши її на сторінці курсу й надсилай ще раз.'], 'Відкрити роботу'); } catch (e) { message += ', але лист про це не пішов'; }
-      return { data: { ...this.adminState(), message } };
+      try { await this.send(p.email, 'Є коментар до твоєї фінальної роботи', [`Ми прочитали твою фінальну роботу з курсу «${esc(this.title(id))}» й написали, що варто доповнити:`, esc(note).replace(/\n/g, '<br>'), 'Допиши її на сторінці курсу й надсилай ще раз.'], 'Відкрити роботу'); } catch (e) { message += ', але лист про це не пішов'; }
+      return { data: { ...this.adminState(id), message } };
     },
 
-    give(body, { who }) {
-      const p = this.person(body.id);
+    give(body, { who, id }) {
+      const p = this.person(body.id, id);
       this.sql.exec('UPDATE tests SET extra=extra+1, ask=0 WHERE person=? AND module=?', p.id, str(body.module, 40));
       this.log(who, `Додано спробу учаснику № ${p.id}`);
-      return { data: { ...this.adminState(), message: 'Спробу додано' } };
+      return { data: { ...this.adminState(id), message: 'Спробу додано' } };
     },
 
-    group(body, { who }) {
+    group(body, { who, id }) {
       const from = str(body.from, 80);
       const to = line(body.to, 80);
       if (!from || !to) throw new Oops('Назва не може бути порожньою');
       const same = this.all("SELECT DISTINCT grp FROM people WHERE grp<>''").find((r) => r.grp !== from && r.grp.toLowerCase() === to.toLowerCase());
       this.sql.exec('UPDATE people SET grp=? WHERE grp=?', same ? same.grp : to, from);
       this.log(who, `Громада «${from}» тепер «${same ? same.grp : to}»`);
-      return { data: { ...this.adminState(), message: same ? `Об'єднано з громадою ${same.grp}` : 'Назву змінено' } };
+      return { data: { ...this.adminState(id), message: same ? `Об'єднано з громадою ${same.grp}` : 'Назву змінено' } };
     },
 
-    rename(body, { who }) {
-      const p = this.person(body.id);
+    rename(body, { who, id }) {
+      const p = this.person(body.id, id);
       const name = line(body.name, 80).replace(/[<>]/g, '');
       if (name.length < 3) throw new Oops("Напиши ім'я та прізвище");
       this.sql.exec('UPDATE people SET name=? WHERE id=?', name, p.id);
       this.sql.exec('UPDATE certs SET name=? WHERE person=?', name, p.id);
       this.log(who, `Виправлено ім'я учасника № ${p.id}`);
-      return { data: { ...this.adminState(), message: "Ім'я виправлено, у сертифікаті теж" } };
+      return { data: { ...this.adminState(id), message: "Ім'я виправлено, у сертифікаті теж" } };
     },
 
-    remove(body, { who }) {
-      const p = this.person(body.id);
+    remove(body, { who, id }) {
+      const p = this.person(body.id, id);
       if (this.busy.has(p.id)) throw new Oops('Зараз перевіряється робота цієї людини. Спробуй за хвилину.', 409);
       this.sql.exec('DELETE FROM tests WHERE person=?', p.id);
       this.sql.exec('DELETE FROM sessions WHERE kind=? AND email=?', 'learner', p.email);
+      this.sql.exec('DELETE FROM enroll WHERE person=?', p.id);
       this.sql.exec('DELETE FROM people WHERE id=?', p.id);
       this.sql.exec('UPDATE certs SET person=NULL WHERE person=?', p.id);
       this.log(who, `Видалено дані учасника № ${p.id}`);
-      return { data: { ...this.adminState(), message: 'Дані видалено. Запис у реєстрі сертифікатів, якщо він був, лишився' } };
+      return { data: { ...this.adminState(id), message: 'Дані видалено. Запис у реєстрі сертифікатів, якщо він був, лишився' } };
     },
 
-    cert(body, { who }) {
+    cert(body, { who, id }) {
       const c = this.one('SELECT * FROM certs WHERE no=?', str(body.no, 40));
       if (!c) throw new Oops('Такого сертифіката немає', 404);
       const status = c.status === 'дійсний' ? 'анульований' : 'дійсний';
       this.sql.exec('UPDATE certs SET status=? WHERE no=?', status, c.no);
       this.log(who, `Сертифікат ${c.no}: ${status}`);
-      return { data: { ...this.adminState(), message: `Сертифікат ${status}` } };
+      return { data: { ...this.adminState(id), message: `Сертифікат ${status}` } };
     },
 
-    async tryai(body) {
+    async tryai(body, { id }) {
       const work = str(body.work, 8000);
       if (!work) throw new Oops('Встав текст роботи');
-      const c = this.get('draft', null) || this.course();
+      const c = this.load('draft', id) || this.course(id);
       if (!c) throw new Oops('Спершу збережи курс');
       try { return { data: { marks: await this.review(work, { name: '', role: body.teen === true ? TEEN : 0 }, c) } }; } catch (e) { throw new Oops(`ШІ зараз не відповідає: ${e.message}`, 502); }
     },
@@ -632,14 +718,14 @@ ${button ? `<a href="${SITE}/osvita" style="display:inline-block;background:#000
   };
 }
 
-function certUrl(c) { return `${SITE}/cert/${c.no.replace('МД-', '').replace('ПЗ-', '')}-${c.secret}`; }
+function certUrl(c) { const [, year, , seq] = c.no.split('-'); return `${SITE}/cert/${year}-${seq}-${c.secret}`; }
 
 // ── Курс: приводимо до одного вигляду все, що прийшло з редактора ──
-function cleanCourse(c) {
+function cleanCourse(c, taken, fund) {
   if (!c || typeof c !== 'object') throw new Oops('Не бачу курсу у файлі');
   const num = (v, d, min, max) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.min(max, Math.max(min, Math.round(Number(v)))) : d);
   const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
-  const ids = new Set();
+  const ids = new Set(taken);
   const question = (q) => {
     const o = list(q?.o, 6).map((x) => line(x, 300));
     return { q: line(q?.q, 600), o, a: num(q?.a, 0, 0, Math.max(0, o.length - 1)), ...(q?.why ? { why: str(q.why, 600) } : {}) };
@@ -657,6 +743,7 @@ function cleanCourse(c) {
         test: list(m?.test, 60).map(question),
       };
     }),
+    fund: typeof c.fund === 'boolean' ? c.fund : fund,
   };
 }
 
